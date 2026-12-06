@@ -5,11 +5,11 @@ import type { Flags } from '@/lib/types/database';
 const text = (r: ReturnType<typeof runStoryDay>) => r.messages.join('\n');
 
 describe('Повторный аудит: источник сведений и реальные действия', () => {
-  test.each([false, true])('Ася знает о разнице в сутки только после сообщения игрока: %s', told => {
+  test.each([false, true])('Ася знает об ощущении долгого ожидания только после сообщения игрока: %s', told => {
     const second = runStoryDay('tihiy-chas', 2, { choose: chooseTags(told ? 'day_gap' : 'back') });
     expect(Boolean(second.flags.told_day_gap)).toBe(told);
     const third = runStoryDay('tihiy-chas', 3, { flags: second.flags, choose: chooseTags('truth') });
-    expect(text(third).includes('это объясняет почему ты сутки')).toBe(told);
+    expect(text(third).includes('это объясняет почему тебе показалось, что меня долго не было')).toBe(told);
   });
 
   test.each([false, true])('знакомство с историей Ани не подменяет мнение Степана: %s', heard => {
@@ -219,7 +219,7 @@ describe.each(loadContent().map(story => [story.slug, story] as const))('пол�
           return step.options[Math.floor((random / 0x100000000) * step.options.length)].id;
         }, inspect: (t, f) => {
           checked++;
-          if (slug === 'tihiy-chas' && t.includes('объясняет почему ты сутки')) expect(f.told_day_gap).toBe(true);
+          if (slug === 'tihiy-chas' && t.includes('это объясняет почему тебе показалось, что меня долго не было')) expect(f.told_day_gap).toBe(true);
           if (slug === 'beliy-shum' && t.includes('я обещал тебе. и себе')) expect(f.tema_calmed).toBe(true);
           if (slug === 'otlozhennye') {
             if (t.includes('ты можешь посмотреть, кому следующее')) expect(f.varya_knows_keeper).toBe(true);

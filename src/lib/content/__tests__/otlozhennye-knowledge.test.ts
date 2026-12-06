@@ -249,3 +249,61 @@ test('3000 complete routes keep disclosures, consent and evidence reactions cons
     }
   }
 });
+
+test('keeping the promise to Varya removes her testimony both from the evidence and from the conversation', () => {
+  const flags = { promised_varya: true, clue_corridor: true, clue_pin_dinner: true, clue_log: true, clue_wipe: true };
+  const result = walk(d7, flags, chooseTags('calculate_proof'), 'case');
+  expect(result.flags.proof).toBe(1);
+  expect(result.messages.join('\n')).not.toMatch(/Варя видела|Ты сам сказал это за столом|пошёл не на крыльцо/);
+  expect(result.ending).toBe('priznanie');
+});
+
+test('Varya grants explicit consent before her testimony can be used, restoring both relevant clues', () => {
+  const flags = { promised_varya: true, clue_corridor: true, clue_pin_dinner: true, clue_log: true, clue_wipe: true };
+  const result = walk(d7, flags, chooseTags('varya_agrees'), 'case');
+  expect(result.flags.varya_sharing_allowed).toBe(true);
+  expect(result.flags.proof).toBe(3);
+  const text = result.messages.join('\n');
+  expect(text.indexOf('можно. если это поможет')).toBeLessThan(text.indexOf('Варя видела'));
+  expect(result.ending).toBe('devyat_dney');
+});
+
+test('the flight handoff preserves confidentiality and still uses independently sourced testimony from Alla', () => {
+  const flags = { stas_fled: true, police_contact: true, promised_varya: true, clue_corridor: true, clue_pin_dinner: true,
+    pin_from_alla: true, clue_log: true, clue_wipe: true, clue_gps: true };
+  const result = walk(d7, flags, chooseTags('calculate_proof', 'fled_send_known'), 'after_letter');
+  expect(result.flags.proof).toBe(3);
+  expect(result.flags.flight_evidence_sent).toBe(true);
+  expect(result.messages.join('\n')).not.toContain('Варя видела');
+  expect(result.messages.join('\n')).toContain('Стас сам сказал, что у него есть доступ');
+});
+
+test('the deal cancels a queued family letter but explicitly leaves the investigation open', () => {
+  const result = walk(d7, { deal_stas: true, l7_family: true, police_sent: true }, chooseTags('de_delete'), 'after_letter');
+  expect(result.ending).toBe('semeynoe');
+  expect(result.flags.l7_family).toBe(false);
+  expect(result.flags.police_sent).toBe(true);
+  const text = result.messages.join('\n');
+  expect(text).toContain('отменена');
+  expect(text).toContain('материалы уже приобщены к проверке');
+});
+
+test.each([false, true])('Roman’s sale acknowledges whether he had cancelled: %s', cancelled => {
+  const result = walk(d7, { roman_cancel_deal: cancelled }, () => undefined, 'acc_roman');
+  const text = result.messages.join('\n');
+  expect(text.includes('возобновить сделку')).toBe(cancelled);
+  expect(text).toContain('после вступления в наследство');
+  expect(result.ending).toBe('prodano');
+});
+
+test.each([false, true])('the 19:55 appointment reflects the previous day’s commitment: %s', agreed => {
+  const result = walk(d7, { stas_meet: agreed }, chooseTags('meet_refuse', 'l7_keep', 'name_who', 'acc_none'), 'before_letter');
+  expect(result.chosen.includes('meet_refuse')).toBe(agreed);
+  expect(result.prompts.some(t => t.includes('обещали Стасу прочитать'))).toBe(agreed);
+  expect(result.messages.join('\n')).toContain('Окно доверенного лица открыто');
+});
+
+test('the initial switch clue does not give a death hour not found in chapter one', () => {
+  expect(story.meta.clues?.switch.text).toContain('Позже той ночью');
+  expect(story.meta.clues?.switch.text).not.toMatch(/тр[её]х ночи|03:00/);
+});
