@@ -410,13 +410,14 @@ const STYLES: Record<string, () => React.JSX.Element> = {
   winter: Winter,
   aurora: Aurora,
   noir: Noir,
+  depot: Noir,
   romance: Romance,
   thriller: Thriller,
   mystery: Mystery,
 };
 
 const ILLUSTRATIONS: Record<string, string> = {
-  perseids: "petlya", winter: "beliy-shum", forest: "tihiy-chas", aurora: "severnoe-siyanie", radio: "ne-spitsya", pryanik: "otlozhennye",
+  perseids: "petlya", winter: "beliy-shum", forest: "tihiy-chas", aurora: "severnoe-siyanie", radio: "ne-spitsya", pryanik: "otlozhennye", depot: "nevostrebovannoe",
 };
 
 export function CoverArt({ style, className = "", thumbnail = false, priority = false }: { style?: string | null; className?: string; thumbnail?: boolean; priority?: boolean }) {

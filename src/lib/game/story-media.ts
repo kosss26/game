@@ -12,6 +12,12 @@ export function storyPhoto(description: string, source?: string): string | null 
 }
 
 export const CHARACTER_PORTRAITS: Record<string,string> = {
+  "Мила · бюро": "/portraits/nev-mila.webp",
+  "Миша": "/portraits/nev-misha.webp",
+  "Тамара Петровна": "/portraits/nev-tamara.webp",
+  "Ирина · мама": "/portraits/nev-irina.webp",
+  "Андрей · папа": "/portraits/nev-andrei.webp",
+  "Громов": "/portraits/nev-gromov.webp",
   'Ася':'/portraits/asya.webp', 'Лера':'/portraits/lera.webp', 'Фёдор Ковалёв':'/portraits/fyodor.webp',
   'Мира':'/portraits/mira.webp', 'Антон':'/portraits/anton.webp', 'Ника':'/portraits/nika.webp',
   "Глеб": "/portraits/gleb.webp",
@@ -56,6 +62,6 @@ export const CHARACTER_PORTRAITS: Record<string,string> = {
 
 /** Intentionally anonymous/system identities never receive invented human faces. */
 export const CHARACTER_ICONS: Record<string, 'user' | 'phone' | 'file' | 'lock' | 'sparkle'> = {
-  'Неизвестный номер':'phone', 'Слушатель':'user', 'Наталья_К':'user', 'Сергей1975':'user',
+  'Бюро · реестр':'file', 'Неизвестный номер':'phone', 'Слушатель':'user', 'Наталья_К':'user', 'Сергей1975':'user',
   'Хранитель':'file', 'Таблетница Pro':'sparkle', 'Цербер':'lock', 'Архив эфиров':'file',
 };

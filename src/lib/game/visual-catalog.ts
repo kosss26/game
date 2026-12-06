@@ -5,6 +5,11 @@ export type StoryVisual =
   | {kind: "chess"; title: string};
 
 export const PHOTO_CATALOG: Array<StoryVisual & {match: string}> = [
+  { match: "Кадр из описи № 47: двое детей", kind: "photo", src: "/story-media/nevostrebovannoe/platform.webp", width: 900, height: 600, stamp: "17.10.2003" },
+  { match: "Выцветший билет с полукруглой вырубкой", kind: "photo", src: "/story-media/nevostrebovannoe/ticket.webp", width: 900, height: 600 },
+  { match: "Зелёная служебная дверь в мокром кирпиче", kind: "photo", src: "/story-media/nevostrebovannoe/door.webp", width: 900, height: 600 },
+  { match: "Копия расписки из ячейки 47:", kind: "document", title: "Расписка о хранении · № 47", theme: "receipt" },
+  { match: "Возвращённый конверт с пометкой", kind: "document", title: "Возвращённое письмо · ноябрь 2003", theme: "envelope" },
   {
     "match": "Ночь. Вспышка выхватывает лодку с мотором. За рулём смеётся Марк. Рядом Дима с бутылкой и Кира, она прикрывает лицо. Кадр с носа лодки. В углу оранжевые цифры: 14 7 '17 1:52",
     "kind": "photo",
