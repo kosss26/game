@@ -8,7 +8,51 @@ let rememberedInstall:InstallPrompt|null=null;
 export function RegisterWebApp(){
  const {ready,isTelegram}=useApp();
  useEffect(()=>{const capture=(e:Event)=>{e.preventDefault();rememberedInstall=e as InstallPrompt;window.dispatchEvent(new Event("polnoch:install-prompt"))};window.addEventListener("beforeinstallprompt",capture);return()=>window.removeEventListener("beforeinstallprompt",capture)},[]);
- useEffect(()=>{if(ready&&!isTelegram&&!navigator.userAgent.includes("PolnochAndroid/")&&"serviceWorker" in navigator&&window.isSecureContext)navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(()=>undefined)},[ready,isTelegram]);return null;
+ useEffect(()=>{if(ready&&!isTelegram&&!navigator.userAgent.includes("PolnochAndroid/")&&"serviceWorker" in navigator&&window.isSecureContext)navigator.serviceWorker.register("/sw.js",{scope:"/"}).then(reg=>reg.update().catch(()=>undefined)).catch(()=>undefined)},[ready,isTelegram]);
+ useEffect(()=>{
+  if(!("serviceWorker" in navigator)||!("caches" in window))return;
+  const PATH_RE=/^\/play\/[0-9a-f-]{36}\/\d+$/;
+  const NAV_CACHE="polnoch-nav-v1",NAV_KEY="/__polnoch_pending_nav";
+  let busy=false;
+  const clearPending=async()=>{try{if(await caches.has(NAV_CACHE)){const c=await caches.open(NAV_CACHE);await c.delete(NAV_KEY)}}catch{}};
+  const consumePendingNav=async()=>{
+   if(busy)return;busy=true;
+   try{
+    if(!(await caches.has(NAV_CACHE)))return;
+    const cache=await caches.open(NAV_CACHE);
+    const hit=await cache.match(NAV_KEY);
+    if(!hit)return;
+    let data:{path?:unknown;ts?:unknown}|null=null;
+    try{data=await hit.json()}catch{}
+    await cache.delete(NAV_KEY);
+    const path=data?.path,ts=data?.ts;
+    if(typeof path==="string"&&PATH_RE.test(path)&&typeof ts==="number"&&Date.now()-ts<60_000&&window.location.pathname!==path)window.location.assign(path);
+   }catch{}finally{busy=false}
+  };
+  const onMessage=(event:MessageEvent)=>{
+   const data=event.data as {type?:unknown;path?:unknown}|null;
+   if(!data||data.type!=="POLNOCH_NAVIGATE")return;
+   const path=data.path;
+   if(typeof path!=="string"||!PATH_RE.test(path))return;
+   void clearPending();
+   if(window.location.pathname!==path)window.location.assign(path);
+  };
+  const onVisible=()=>{if(document.visibilityState==="visible")void consumePendingNav()};
+  const onFocus=()=>{void consumePendingNav();navigator.serviceWorker.getRegistration().then(reg=>reg?.update().catch(()=>undefined)).catch(()=>undefined)};
+  const onShow=()=>{void consumePendingNav()};
+  navigator.serviceWorker.addEventListener("message",onMessage);
+  document.addEventListener("visibilitychange",onVisible);
+  window.addEventListener("pageshow",onShow);
+  window.addEventListener("focus",onFocus);
+  void consumePendingNav();
+  return()=>{
+   navigator.serviceWorker.removeEventListener("message",onMessage);
+   document.removeEventListener("visibilitychange",onVisible);
+   window.removeEventListener("pageshow",onShow);
+   window.removeEventListener("focus",onFocus);
+  };
+ },[]);
+ return null;
 }
 export function PlatformPanel(){
  const {token,isTelegram,session}=useApp();
