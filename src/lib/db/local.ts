@@ -381,7 +381,23 @@ function rpc(name: string, args: Record<string, any>): Promise<Result> {
   }
   if(name==="reserve_support_request"){const id=crypto.randomUUID();db.web_support_requests.push({id,user_id:args.p_user_id,kind:args.p_kind,message:args.p_message,status:"open",created_at:now()});persist();return Promise.resolve({data:id,error:null});}
   if(name==="record_story_ending"){const u=db.users.find(x=>x.id===args.p_user);if(!u)return Promise.resolve({data:false,error:null});const endings={...u.meta?.endings};endings[args.p_story]=[...new Set([...(endings[args.p_story]||[]),args.p_ending])];u.meta={...u.meta,endings};persist();return Promise.resolve({data:true,error:null});}
-  if(name==="set_notification_pref"){const u=db.users.find(x=>x.id===args.p_user_id&&!x.is_guest);if(!u)return Promise.resolve({data:false,error:null});u.meta={...u.meta,[args.p_key]:args.p_value,notification_offset:args.p_offset};persist();return Promise.resolve({data:true,error:null});}
+  if(name==="set_notification_pref"){
+    const u=db.users.find(x=>x.id===args.p_user_id&&(!x.is_guest||args.p_key==="web_push_enabled"));
+    if(!u||!["notifications_enabled","web_push_enabled","email_notifications_enabled"].includes(args.p_key)||typeof args.p_value!=="boolean"||!Number.isInteger(args.p_offset)||Math.abs(args.p_offset)>840)return Promise.resolve({data:false,error:null});
+    u.meta={...u.meta,[args.p_key]:args.p_value,notification_offset:args.p_offset};
+    if(args.p_value)for(const p of db.progresses)if(p.user_id===u.id&&p.completed&&!p.notified_at)p.notify_attempt_at=now();
+    persist();return Promise.resolve({data:true,error:null});
+  }
+  if(name==="register_web_push"){
+    const u=db.users.find(x=>x.id===args.p_user_id);
+    const sub=db.push_subscriptions.find(x=>x.endpoint===args.p_endpoint);
+    if(!u||typeof args.p_endpoint!=="string"||args.p_endpoint.length>2048||!/^[A-Za-z0-9_-]{87}$/.test(args.p_p256dh)||!/^[A-Za-z0-9_-]{22}$/.test(args.p_auth)||!Number.isInteger(args.p_offset)||Math.abs(args.p_offset)>840)return Promise.resolve({data:false,error:null});
+    if(sub&&sub.user_id!==u.id&&(sub.p256dh!==args.p_p256dh||sub.auth!==args.p_auth))return Promise.resolve({data:false,error:null});
+    if(db.push_subscriptions.filter(x=>x.user_id===u.id&&x.enabled).length>=10&&!(sub&&sub.user_id===u.id&&sub.enabled))return Promise.resolve({data:false,error:null});
+    const fields={user_id:u.id,endpoint:args.p_endpoint,p256dh:args.p_p256dh,auth:args.p_auth,enabled:true};
+    if(sub)Object.assign(sub,fields);else db.push_subscriptions.push({id:crypto.randomUUID(),created_at:now(),...fields});
+    return rpc("set_notification_pref",{p_user_id:u.id,p_key:"web_push_enabled",p_value:true,p_offset:args.p_offset});
+  }
   if(name==="grant_verified_referral"){const u=db.users.find(x=>x.id===args.p_user_id&&!x.is_guest);const ref=db.users.find(x=>x.id===u?.referred_by&&!x.is_guest&&x.id!==u?.id);if(!u||!ref||db.referral_rewards.some(x=>x.referred_user_id===u.id)||args.p_amount<=0)return Promise.resolve({data:false,error:null});db.referral_rewards.push({referred_user_id:u.id,referrer_id:ref.id});ref.skip_credits+=args.p_amount;persist();return Promise.resolve({data:true,error:null});}
   if (name === "claim_chapter_notice") {
     const row=db.progresses.find(p=>p.id===args.p_progress_id&&p.completed&&!p.notified_at&&(!p.notify_attempt_at||Date.parse(p.notify_attempt_at)<=Date.now()));

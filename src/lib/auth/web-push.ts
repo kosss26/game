@@ -11,7 +11,7 @@ export function validatePush(input:unknown):{endpoint:string;p256dh:string;auth:
   const url=new URL(s.endpoint);const host=url.hostname;
   const allowed=host==="fcm.googleapis.com"||host==="updates.push.services.mozilla.com"||host==="web.push.apple.com"||host.endsWith(".push.apple.com")||host.endsWith(".notify.windows.com");
   if(!allowed||url.protocol!=="https:"||url.username||url.password||url.port||url.hash)return null;
-  if(!/^[A-Za-z0-9_-]+$/.test(s.keys.p256dh)||!/^[A-Za-z0-9_-]+$/.test(s.keys.auth)||Buffer.from(s.keys.p256dh,"base64url").length!==65||Buffer.from(s.keys.auth,"base64url").length!==16)return null;
+  if(!/^[A-Za-z0-9_-]{87}$/.test(s.keys.p256dh)||!/^[A-Za-z0-9_-]{22}$/.test(s.keys.auth)||Buffer.from(s.keys.p256dh,"base64url").length!==65||Buffer.from(s.keys.auth,"base64url").length!==16)return null;
   return {endpoint:url.href,p256dh:s.keys.p256dh,auth:s.keys.auth};
  }catch{return null;}
 }

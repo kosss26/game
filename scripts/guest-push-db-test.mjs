@@ -1,0 +1,35 @@
+import {PGlite} from "@electric-sql/pglite";
+import {readFileSync} from "node:fs";
+import assert from "node:assert/strict";
+const db=new PGlite(),read=name=>readFileSync(new URL("../supabase/"+name,import.meta.url),"utf8");
+const once=async(q,p=[]) => (await db.query(q,p)).rows[0];
+try{
+ await db.exec(read("schema.sql").replace('CREATE EXTENSION IF NOT EXISTS "pgcrypto";',''));
+ await db.exec(read("migrations/012_guest_web_push.sql"));await db.exec(read("migrations/012_guest_web_push.sql"));
+ const guest=(await once("insert into users(first_name,telegram_id,is_guest) values('Guest',null,true) returning id")).id;
+ const other=(await once("insert into users(first_name,telegram_id,is_guest) values('Other',null,true) returning id")).id;
+ const story=(await once("insert into stories(title,status) values('Fixture','published') returning id")).id;
+ const day=(await once("insert into days(story_id,day_number,title,status) values($1,1,'One','published') returning id",[story])).id;
+ const progress=(await once("insert into progresses(user_id,story_id,day_id,completed,notify_attempt_at) values($1,$2,$3,true,now()+interval '1 day') returning id",[guest,story,day])).id;
+ const key=Buffer.alloc(65,1).toString("base64url"),auth=Buffer.alloc(16,2).toString("base64url");
+ const endpoint=n=>"https://web.push.apple.com/fixture-"+n;
+ const register=async(u,n,k=key,a=auth,off=-180)=>(await once("select register_web_push($1,$2,$3,$4,$5) as r",[u,endpoint(n),k,a,off])).r;
+ const pref=async(u,k,v)=>(await once("select set_notification_pref($1,$2,$3,-180) as r",[u,k,v])).r;
+ assert.equal(await pref(guest,"email_notifications_enabled",true),false);
+ assert.equal(await pref(guest,"notifications_enabled",true),false);
+ assert.equal((await once("select meta from users where id=$1",[guest])).meta.web_push_enabled,undefined);
+ assert.equal(await register(guest,1),true);
+ assert.equal(await register(guest,1),true);assert.equal((await once("select count(*)::int as n from push_subscriptions where user_id=$1",[guest])).n,1);
+ assert.equal((await once("select meta->>'web_push_enabled' as enabled from users where id=$1",[guest])).enabled,"true");
+ assert.equal((await once("select notify_attempt_at<=now() as due from progresses where id=$1",[progress])).due,true);
+ assert.equal(await register(other,1,key,Buffer.alloc(16,3).toString("base64url")),false);
+ assert.equal((await once("select user_id from push_subscriptions where endpoint=$1",[endpoint(1)])).user_id,guest);
+ assert.equal(await register(other,1),true);assert.equal((await once("select user_id from push_subscriptions where endpoint=$1",[endpoint(1)])).user_id,other);
+ assert.equal(await register(guest,2,key,auth,900),false);
+ for(let n=2;n<=11;n++)assert.equal(await register(guest,n),true);
+ assert.equal(await register(guest,12),false);assert.equal(await register(guest,5),true);
+ assert.equal(await pref(guest,"web_push_enabled",false),true);assert.equal((await once("select meta->>'web_push_enabled' as enabled from users where id=$1",[guest])).enabled,"false");
+ assert.equal(await register(guest,5),true);
+ assert.equal((await once("select meta->>'web_push_enabled' as enabled from users where id=$1",[guest])).enabled,"true");
+ console.log("PASS guest Web Push: no email or Telegram privileges, idempotent and atomic registration, endpoint proof, cap, re-enable/disable and due-date reset, migration twice");
+}finally{await db.close()}

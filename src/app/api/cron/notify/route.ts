@@ -76,13 +76,13 @@ export async function GET(req: Request) {
     const access = computeAccess({days,progresses:(progress||[]) as Progress[],purchases:((purchases||[]) as Purchase[]).filter(p=>p.source!=="robokassa_test"||process.env.POLNOCH_STAGING==="true"),now,freeAccess:!!story.meta?.free || !!u?.meta?.free_access || await isGlobalFree(),defaultWaitHours:config.defaultWaitHours}).find(d=>d.dayId===next.id);
     if (!started && access?.status !== "available") {await defer(access?.unlocksAt ? Math.max(300000,Date.parse(access.unlocksAt)-now) : 3600000);continue;}
     if(started){await supabase.from("progresses").update({notified_at:new Date().toISOString()}).eq("id",row.id);skipped++;continue;}
-    if(!u||u.is_guest){await defer(86400000);continue;} // a guest may bind an account later
+    if(!u || (u.is_guest && u.meta?.web_push_enabled!==true)){await defer(86400000);continue;} // guest may opt in to Web Push
     const hour=new Date(now-(u.meta?.notification_offset||0)*60000).getUTCHours();
     if(hour>=22||hour<9){await defer(3600000);continue;}
     const path=`/play/${story.id}/${next.day_number}`;
     const generic=`${story.title}: доступна глава ${next.day_number}.`;
     let delivered=false;
-    if(config.botToken&&!u.bot_blocked&&Number(u.telegram_id)>0&&u.meta?.notifications_enabled===true){
+    if(!u.is_guest&&config.botToken&&!u.bot_blocked&&Number(u.telegram_id)>0&&u.meta?.notifications_enabled===true){
       const custom=story.slug==="otlozhennye"&&next.day_number===2
         ? row.flags?.l1_sent?"Хранитель: первое письмо отправлено всей семье. Теперь доступно второе.":row.flags?.l1_cancelled?"Хранитель: отправку первого письма вы отменили. Теперь доступно второе.":next.meta?.push
         : next.meta?.push;
@@ -96,12 +96,12 @@ export async function GET(req: Request) {
       }
       await new Promise(r=>setTimeout(r,40));
     }
-    if(!delivered&&u.meta?.web_push_enabled){
+    if(!delivered&&u.meta?.web_push_enabled===true){
       const result=await sendChapterPush(row.user_id,generic,path);
       if(result==="sent")delivered=true;
       else if(result==="retry"){await defer(300000);continue;}
     }
-    if(!delivered&&u.meta?.email_notifications_enabled&&mailConfigured()){
+    if(!delivered&&!u.is_guest&&u.meta?.email_notifications_enabled===true&&mailConfigured()){
       const {data:identity,error:identityError}=await supabase.from("auth_identities").select("subject").eq("provider","email").eq("user_id",row.user_id).maybeSingle();
       if(identityError){await defer(300000);continue;}
       if(identity?.subject){try{await sendAccountMail(identity.subject,"Новая глава в «Полночи»",`${generic}\n\nПродолжить: ${config.appUrl}${path}\n\nОтключить письма можно в профиле: ${config.appUrl}/profile`);delivered=true;}catch{await defer(300000);continue;}}

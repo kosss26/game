@@ -60,12 +60,14 @@ export function PlatformPanel(){
  const [install,setInstall]=useState<InstallPrompt|null>(null);
  const [standalone,setStandalone]=useState(false);
  const [ios,setIos]=useState(false);
+ const [canPush,setCanPush]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const refresh=()=>getPlatformNotices(token).then(setDetails).catch(()=>undefined);
  useEffect(()=>{void refresh()},[token]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
   setStandalone(matchMedia("(display-mode: standalone)").matches||!!(navigator as Navigator&{standalone?:boolean}).standalone);
   setIos(/iPad|iPhone|iPod/.test(navigator.userAgent));
+  setCanPush(window.isSecureContext&&"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window&&!navigator.userAgent.includes("PolnochAndroid/"));
   const handler=()=>setInstall(rememberedInstall);handler();
   window.addEventListener("polnoch:install-prompt",handler);
   return()=>window.removeEventListener("polnoch:install-prompt",handler)
@@ -86,7 +88,8 @@ export function PlatformPanel(){
  {!isTelegram&&!standalone&&typeof navigator!=="undefined"&&!navigator.userAgent.includes("PolnochAndroid/")&&<><strong>Установить «Полночь»</strong><p className="text-sm text-muted">{ios?"В Safari нажмите «Поделиться» → «На экран Домой».":"Добавьте игру на главный экран через меню браузера."} Играть можно как в приложении.</p>{install&&<button className="btn-primary w-full" onClick={async()=>{await install.prompt();await install.userChoice;rememberedInstall=null;setInstall(null)}}>Установить приложение</button>}</>}
  {!isTelegram&&standalone&&<p className="text-ok text-sm">✓ Игра открыта как приложение</p>}
  {isTelegram&&<p className="text-sm text-muted">Привяжите почту выше, чтобы открыть истории в обычном браузере с тем же прогрессом.</p>}
- {!session?.user.is_guest&&details?.pushAvailable&&!isTelegram&&<button className="btn-secondary w-full" disabled={busy} onClick={push}>{details.pushEnabled?"Отключить браузерные напоминания":"Включить браузерные напоминания"}</button>}
+ {details?.pushAvailable&&!isTelegram&&(canPush||details.pushEnabled)&&<><p className="text-sm text-muted">Напомним, когда откроется новая глава. Ночью с 22:00 до 09:00 не беспокоим.</p>{session?.user.is_guest&&<p className="text-sm text-muted">Почта не нужна. Напоминания будут приходить на это устройство.</p>}<button className="btn-secondary w-full" disabled={busy} onClick={push}>{details.pushEnabled?"Отключить браузерные напоминания":"Включить браузерные напоминания"}</button></>}
+ {!isTelegram&&details?.pushAvailable&&!canPush&&!details.pushEnabled&&<p className="text-sm text-muted">{ios&&!standalone?"Для напоминаний на iPhone сначала добавьте игру на экран Домой и откройте с иконки.":"Этот браузер пока не поддерживает напоминания."}</p>}
  {!session?.user.is_guest&&details?.emailAvailable&&<button className="btn-secondary w-full" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await setPlatformNotice(token,"email_notifications_enabled",!details.emailEnabled,new Date().getTimezoneOffset());if(!r.ok)throw Error();await refresh()}catch{setError("Не удалось сохранить настройку.")}finally{setBusy(false)}}}>{details.emailEnabled?"Отключить напоминания по почте":"Напоминать по почте"}</button>}
  {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
  </div></section>;
