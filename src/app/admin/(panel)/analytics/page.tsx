@@ -21,7 +21,8 @@ export default async function AnalyticsPage() {
         {!product ? <p>Журнал недоступен. Проверьте миграции базы.</p> : <>
           <p>Уникальные читатели и события. Повторные прохождения не удаляют историю событий. Это охват этапов, не последовательная когорта.</p>
           <div className="studio-stats">{Object.entries(stageLabels).map(([kind,label])=>{const row=product.stages.find(s=>s.kind===kind);return <StudioStat key={kind} label={label} value={row?.readers||0} hint={`Событий: ${row?.events||0}`}/>})}</div>
-          <h2>Возвраты (когорты за 30 дней, UTC)</h2>
+          <h2>Повторные открытия (когорты за 30 дней, UTC)</h2>
+          <p>Учитываются только полностью завершённые целевые UTC-дни. Это повторное открытие приложения, а не продолжение главы.</p>
           <div className="studio-stats">{([1,3,7] as const).map(d=>{const n=product.retention[`n${d}`];const r=product.retention[`d${d}`];return <StudioStat key={d} label={`D${d}`} value={n?`${Math.round(r/n*100)}%`:"—"} hint={`${r} из ${n} зрелых читателей`}/>})}</div>
           <h2>Источники первого открытия</h2>
           <ul>{product.sources.map(s=><li key={s.source}><strong>{s.source}</strong> · {s.readers} читателей · {s.buyers} покупали</li>)}</ul>

@@ -27,7 +27,7 @@ assert.equal(await pay("ok"),"granted");
 assert.equal(await pay("ok"),"duplicate");
 assert.equal(await pay("another"),"review");
 assert.equal(await call("select count(*)::int r from purchases where source='stars'",[]),1);
-await db.query("insert into product_events(event_key,user_id,kind,source,created_at) values('open1',$1,'open','web',now()-interval '7 days'),('open2',$1,'open','web',now()-interval '6 days'),('open3',$1,'open','web',now())",[u.id]);
+await db.query("insert into product_events(event_key,user_id,kind,source,created_at) values('open1',$1,'open','web',now()-interval '8 days'),('open2',$1,'open','web',now()-interval '7 days'),('open3',$1,'open','web',now()-interval '1 day')",[u.id]);
 let a=await call("select get_product_analytics() r",[]);
 assert.equal(a.retention.d1,1);assert.equal(a.retention.d7,1);assert.equal(a.paymentReview,4);
 assert.equal(await call("select claim_chapter_notice($1) r",[pr.id]),true);

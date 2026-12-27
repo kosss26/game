@@ -17,7 +17,8 @@
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
     "test:db": "node scripts/payment-db-test.mjs",
     "test:account-db": "node scripts/account-db-test.mjs",
-    "test:web-pay-db": "node scripts/web-payment-db-test.mjs"
+    "test:web-pay-db": "node scripts/web-payment-db-test.mjs",
+    "test:retention-db": "node scripts/retention-db-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0",
