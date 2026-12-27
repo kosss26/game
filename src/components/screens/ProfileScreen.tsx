@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getProfile, setChapterNotifications, type ProfileStory, type ProfileView } from "@/lib/actions/player";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
@@ -10,7 +10,7 @@ import { PlatformPanel } from "@/components/ui/PlatformPanel";
 import { AccountPanel } from "@/components/ui/AccountPanel";
 import { ReadingControls } from "@/components/chat/ReadingControls";
 import { CoverArt } from "@/components/ui/CoverArt";
-import { Icon } from "@/components/ui/Icon";
+import { Icon, type IconName } from "@/components/ui/Icon";
 import { ErrorState, FullscreenLoader } from "@/components/ui/States";
 import { LibraryAvatar, LibraryNav } from "@/components/ui/LibraryChrome";
 import { plural } from "@/lib/utils/plural";
@@ -27,8 +27,12 @@ export function ProfileScreen() {
   const invitation = useInviteFriend();
   const [view, setView] = useState<ProfileView | null>(null);
   const [failed, setFailed] = useState(false);
-  const [noticeBusy,setNoticeBusy]=useState(false);
+  const [noticeBusy, setNoticeBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [allStories, setAllStories] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  const detailsId = useId();
+  const accountRef = useRef<HTMLDetailsElement>(null);
   const load = () => {
     setFailed(false);
     getProfile(token).then(setView).catch(() => setFailed(true));
@@ -44,60 +48,111 @@ export function ProfileScreen() {
   if (failed || !view) return <main className="library-shell"><ErrorState title="Нет соединения" action={load} /><LibraryNav active="profile" /></main>;
 
   const name = view.name || (!view.isGuest ? session?.user.first_name : null) || "Гость";
-  const stories = [...view.stories].sort((a, b) => Number(b.completedDays > 0 || b.status === "in_progress") - Number(a.completedDays > 0 || a.status === "in_progress"));
-
+  const started = (s: ProfileStory) => s.completedDays > 0 || s.status === "in_progress" || s.endings.some(e=>e.unlocked);
+  const discovered = (s: ProfileStory) => s.endings.filter(e=>e.unlocked).length;
+  // Started stories and discovered finals come first; for untouched collections
+  // lead with the approachable starter and shorter stories from the approved design.
+  const starterRank = (s: ProfileStory) => (({forest:0,winter:1,perseids:2} as Record<string,number>)[s.cover_style || ""] ?? 3);
+  const stories = [...view.stories].sort((a,b)=>Number(started(b))-Number(started(a)) || discovered(b)-discovered(a) || starterRank(a)-starterRank(b));
+  const visibleStories = allStories ? stories : stories.slice(0, 3);
+  const currentStory = visibleStories.find(s => s.id === open);
+  const percentage = view.stats.endingsTotal ? Math.min(100, Math.round(100 * view.stats.endings / view.stats.endingsTotal)) : 0;
+  const referralText = !view.freeAccess ? `За друга — ${view.referralBonus} ${plural(view.referralBonus, "пропуск ожидания", "пропуска ожидания", "пропусков ожидания")}. Доступно: ${view.credits}.` : "";
+  function openAccount(){
+    if (accountRef.current) {
+      accountRef.current.open = true;
+      accountRef.current.querySelector("summary")?.focus({preventScroll:true});
+      settingsRef.current?.scrollIntoView({block:"start",behavior:"auto"});
+    }
+  }
 
   return (
-    <main className="library-shell library-profile">
-      <div className="library-content">
-        <div className="library-profile-identity"><LibraryAvatar large name={name} photo={view.photo} /><div><h1>{name}</h1><p>У каждой истории — твой финал</p></div></div>
-        <div className="library-stats" aria-label="Ваша статистика"><Stat value={view.stats.started} label="Начато" /><Stat value={view.stats.finished} label="Пройдено" /><Stat value={view.stats.endings} label="Концовки" /></div>
-        <AccountPanel/><PlatformPanel/>
-        <section className="library-reading" aria-labelledby="reading-heading">
-          <h2 id="reading-heading" className="library-section-title">Настройки чтения</h2>
-          <div className="library-settings library-panel">
-            <ReadingControls />
-            {!view.isGuest && Number(session?.user.telegram_id)>0 && <div className="library-timer-setting"><div><h3 id="notice-label">Новые главы</h3><p>Уведомления в Telegram, кроме 22:00–09:00</p></div><button type="button" role="switch" aria-checked={!!view.notificationsEnabled} aria-labelledby="notice-label" disabled={noticeBusy} className={`library-switch${view.notificationsEnabled?" is-on":""}`} onClick={async()=>{setNoticeBusy(true);try {const result=await setChapterNotifications(token,!view.notificationsEnabled,new Date().getTimezoneOffset());if(result.ok)load()} finally{setNoticeBusy(false)}}}><span/></button></div>}
-            <h3 id="speed-label">Скорость переписки</h3>
-            <div className="library-speed" role="group" aria-labelledby="speed-label" aria-describedby="speed-hint">
-              {SPEEDS.map(option => <button key={option.id} type="button" aria-pressed={speed === option.id} onClick={() => { haptic("select"); setSpeed(option.id); }} className={speed === option.id ? "is-selected" : ""}>{option.title}</button>)}
-            </div>
-            <p id="speed-hint" className="library-setting-hint" aria-live="polite">{SPEEDS.find(option => option.id === speed)?.hint}</p>
-            <div className="library-timer-setting"><div><h3 id="timer-label">Выборы на время</h3><p id="timer-hint">{timers ? "Ограниченное время для ответа" : "Можно думать сколько угодно"}</p></div><button type="button" role="switch" aria-checked={timers} aria-labelledby="timer-label" aria-describedby="timer-hint" className={`library-switch${timers ? " is-on" : ""}`} onClick={() => { haptic("select"); setTimers(!timers); }}><span /></button></div>
+    <main className="library-shell library-profile reader-archive">
+      <div className="library-content archive-content">
+        <header className="archive-brand">
+          <span className="archive-brandmark">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icons/polnoch-192.png" width={25} height={25} alt=""/>
+            <span>Полночь</span>
+          </span>
+          <span>Архив читателя</span>
+        </header>
+        <section className="archive-hero" aria-label="Ваш профиль и статистика">
+          <p className="archive-eyebrow">Личный архив</p>
+          <div className="archive-identity"><LibraryAvatar large name={name} photo={view.photo} /><div><h1>{name}</h1><p>Твои решения остаются здесь.</p></div></div>
+          <div className="archive-achievements">
+            <div className="archive-count"><strong>{view.stats.endings} <span>/ {view.stats.endingsTotal}</span></strong><p>открыто концовок</p></div>
+            <div className="archive-ring" role="progressbar" aria-label="Доля открытых концовок" aria-valuenow={percentage} aria-valuemin={0} aria-valuemax={100} style={{background:`conic-gradient(#c4a1ee ${percentage}%,#54475f ${percentage}%)`}}><span>{percentage}%</span></div>
+          </div>
+          <div className="archive-stats"><span><strong>{view.stats.started}</strong> {plural(view.stats.started,"история начата","истории начаты","историй начато")}</span><span><strong>{view.stats.finished}</strong> {plural(view.stats.finished,"пройдена","пройдены","пройдено")}</span></div>
+        </section>
+
+        <section className="archive-collection" aria-labelledby="archive-collection-heading">
+          <div className="archive-section-heading"><h2 id="archive-collection-heading">Твоя коллекция</h2>{stories.length>3&&<button type="button" aria-expanded={allStories} aria-controls={detailsId+"-grid"} onClick={()=>{haptic("select");setAllStories(!allStories);if(allStories&&!stories.slice(0,3).some(s=>s.id===open))setOpen(null);}}>{allStories?"Свернуть":"Все истории"}<Icon name="chevron" size={14} className={allStories?"archive-rotated":""}/></button>}</div>
+          {stories.length ? <div id={detailsId+"-grid"} className="archive-tiles">{visibleStories.map(story=>{
+            const unlocked=story.endings.filter(e=>e.unlocked).length;
+            return <button type="button" key={story.id} className={`archive-tile${open===story.id?" is-open":""}`} aria-expanded={open===story.id} aria-controls={detailsId+"-endings"} onClick={()=>{haptic("select");setOpen(open===story.id?null:story.id)}}>
+              <CoverArt style={story.cover_style} thumbnail priority={visibleStories.indexOf(story)<3}/>
+              <span className="archive-tile-shade"/>
+              <span className="archive-tile-copy"><strong>{story.title}</strong><small>{unlocked} / {story.endings.length} концовок</small></span>
+            </button>
+          })}</div>:<p className="library-empty-copy">Здесь появятся концовки ваших историй.</p>}
+          <div id={detailsId+"-endings"} hidden={!currentStory} className="archive-endings library-panel">
+            {currentStory&&<EndingsDetail story={currentStory} onClose={()=>setOpen(null)}/>}
           </div>
         </section>
-        <section className="library-collection" aria-labelledby="collection-heading">
-          <div className="library-section-heading"><h2 id="collection-heading" className="library-section-title">Коллекция концовок</h2><span>{view.stats.endings} из {view.stats.endingsTotal}</span></div>
-          {stories.length ? <div className="library-endings-list">{stories.map(story => <EndingsCard key={story.id} story={story} open={open === story.id} onToggle={() => { haptic("select"); setOpen(open === story.id ? null : story.id); }} />)}</div> : <p className="library-empty-copy">Здесь появятся концовки ваших историй.</p>}
+
+        {!view.isGuest && view.shareLink ? <section className="archive-invitation">
+          <button type="button" className="archive-invite" disabled={invitation.busy} aria-busy={invitation.busy} onClick={() => invitation.invite(view.shareLink!)}><span className="archive-friend-icon"><Icon name="users" size={24}/></span><span><strong>История у каждого своя</strong><small>Сравни выборы с другом</small></span><Icon name="chevron" size={18}/></button>
+          {referralText && <p className="library-referral-copy">{referralText}</p>}
+          {view.invited>0 && <p className="library-referral-copy">С вами уже {view.invited} {plural(view.invited,"друг","друга","друзей")}</p>}
+        </section>:view.isGuest&&<button type="button" className="archive-invite archive-guest" onClick={openAccount}><span className="archive-friend-icon"><Icon name="shield" size={24}/></span><span><strong>Сохрани свои истории</strong><small>Перенеси прогресс на другое устройство</small></span><Icon name="chevron" size={18}/></button>}
+
+        <section className="archive-settings" aria-labelledby="archive-settings-heading">
+          <div className="archive-section-heading"><h2 id="archive-settings-heading">Личные настройки</h2></div>
+          <div className="archive-settings-list library-panel" ref={settingsRef}>
+            <details className="archive-disclosure" ref={accountRef}>
+              <SettingsSummary icon="shield" title="Аккаунт и прогресс" hint="Почта, вход и синхронизация" badge={view.isGuest?"Гость":"Подключён"}/>
+              <div className="archive-control-panel"><AccountPanel/></div>
+            </details>
+            <details className="archive-disclosure">
+              <SettingsSummary icon="book" title="Как читать" hint="Текст, скорость, анимации, таймеры"/>
+              <div className="archive-control-panel">
+                <section className="library-settings archive-reading" aria-label="Настройки чтения">
+                  <ReadingControls />
+                  <h3 id="speed-label">Скорость переписки</h3>
+                  <div className="library-speed" role="group" aria-labelledby="speed-label" aria-describedby="speed-hint">
+                    {SPEEDS.map(option => <button key={option.id} type="button" aria-pressed={speed === option.id} onClick={() => { haptic("select"); setSpeed(option.id); }} className={speed === option.id ? "is-selected" : ""}>{option.title}</button>)}
+                  </div>
+                  <p id="speed-hint" className="library-setting-hint" aria-live="polite">{SPEEDS.find(option => option.id === speed)?.hint}</p>
+                  <div className="library-timer-setting"><div><h3 id="timer-label">Выборы на время</h3><p id="timer-hint">{timers ? "Ограниченное время для ответа" : "Можно думать сколько угодно"}</p></div><button type="button" role="switch" aria-checked={timers} aria-labelledby="timer-label" aria-describedby="timer-hint" className={`library-switch${timers ? " is-on" : ""}`} onClick={() => { haptic("select"); setTimers(!timers); }}><span /></button></div>
+                </section>
+              </div>
+            </details>
+            <details className="archive-disclosure">
+              <SettingsSummary icon="bell" title="Напоминания и устройства" hint="Установка и уведомления"/>
+              <div className="archive-control-panel">
+                {!view.isGuest && Number(session?.user.telegram_id)>0 && <div className="library-timer-setting archive-telegram-notice"><div><h3 id="notice-label">Новые главы</h3><p>Уведомления в Telegram, кроме 22:00–09:00</p></div><button type="button" role="switch" aria-checked={!!view.notificationsEnabled} aria-labelledby="notice-label" disabled={noticeBusy} className={`library-switch${view.notificationsEnabled?" is-on":""}`} onClick={async()=>{setNoticeBusy(true);try {const result=await setChapterNotifications(token,!view.notificationsEnabled,new Date().getTimezoneOffset());if(result.ok)load()} finally{setNoticeBusy(false)}}}><span/></button></div>}
+                <PlatformPanel/>
+              </div>
+            </details>
+          </div>
         </section>
-        {!view.isGuest && view.shareLink && <section className="library-invitation">
-          <button className="library-invite library-panel" disabled={invitation.busy} aria-busy={invitation.busy} onClick={() => invitation.invite(view.shareLink)}><span className="library-invite-icon"><Icon name="share" size={23} /></span><span><span className="library-invite-title">Пригласить друга</span><span className="library-invite-hint">Сравните ваши концовки</span></span><Icon name="chevron" size={20} /></button>
-          {!view.freeAccess && <p className="library-referral-copy">За друга — {view.referralBonus} {plural(view.referralBonus, "пропуск ожидания", "пропуска ожидания", "пропусков ожидания")}. Доступно: {view.credits}.</p>}
-          {view.invited > 0 && <p className="library-referral-copy">С вами уже {view.invited} {plural(view.invited, "друг", "друга", "друзей")}</p>}
-        </section>}
-        <footer className="library-legal"><Link href="/support">Поддержка</Link><span> · </span><Link href="/legal">Условия и конфиденциальность</Link>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}</footer>
+        <footer className="library-legal archive-footer"><Link href="/support">Поддержка</Link><span> · </span><Link href="/legal">Условия и конфиденциальность</Link>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}</footer>
       </div>
       <LibraryNav active="profile" />
     </main>
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
-  return <div className="library-stat library-panel"><p>{value}</p><span>{label}</span></div>;
+function SettingsSummary({icon,title,hint,badge}:{icon:IconName;title:string;hint:string;badge?:string}){
+  return <summary className="archive-settings-summary"><span className="archive-settings-icon"><Icon name={icon} size={19}/></span><span className="archive-settings-copy"><strong>{title}</strong><small>{hint}</small></span>{badge&&<span className={`archive-account-badge${badge==="Гость"?" is-guest":""}`}>{badge}</span>}<Icon name="chevron" size={16} className="archive-settings-arrow"/></summary>;
 }
 
-function EndingsCard({ story, open, onToggle }: { story: ProfileStory; open: boolean; onToggle: () => void }) {
-  const id = useId();
-  const unlocked = story.endings.filter(ending => ending.unlocked).length;
-  return <div className="library-ending-card library-panel">
-    <button onClick={onToggle} className="library-ending-trigger" aria-expanded={open} aria-controls={id}>
-      <span className="library-ending-cover"><CoverArt style={story.cover_style} thumbnail /></span>
-      <span className="library-ending-copy"><span className="library-ending-title">{story.title}</span><span className="library-ending-progress" aria-hidden="true">{story.endings.map(ending => <span key={ending.id} className={ending.unlocked ? ending.secret ? "is-secret" : "is-found" : ""} />)}</span></span>
-      <span className="library-ending-total">{unlocked} из {story.endings.length}</span><Icon name="chevron" size={20} className={open ? "library-chevron-open" : ""} />
-    </button>
-    <div id={id} hidden={!open} className="library-ending-details">
-      {story.endings.map(ending => <div key={ending.id} className={`library-ending-detail${ending.unlocked ? " is-found" : ""}`}><p><Icon name={ending.unlocked ? "star" : "lock"} size={14} />{ending.unlocked ? ending.title : ending.secret ? "Секретная концовка" : "Неоткрытая концовка"}</p>{ending.unlocked && ending.description ? <span>{ending.description}</span> : !ending.unlocked ? <span>{ending.secret ? "Существует. Но как до неё дойти?" : "Попробуйте другой путь в истории"}</span> : null}</div>)}
-      <Link href={`/story/${story.id}`} className="library-secondary">К истории</Link>
-    </div>
-  </div>;
+function EndingsDetail({story,onClose}:{story:ProfileStory;onClose:()=>void}){
+  return <>
+    <div className="archive-endings-heading"><h3>{story.title}</h3><button type="button" onClick={onClose} aria-label="Закрыть список концовок"><Icon name="close" size={19}/></button></div>
+    {story.endings.length?story.endings.map(ending => <div key={ending.id} className={`library-ending-detail${ending.unlocked ? " is-found" : ""}`}><p><Icon name={ending.unlocked ? "star" : "lock"} size={14} />{ending.unlocked ? ending.title : ending.secret ? "Секретная концовка" : "Неоткрытая концовка"}</p>{ending.unlocked && ending.description ? <span>{ending.description}</span> : !ending.unlocked ? <span>{ending.secret ? "Существует. Но как до неё дойти?" : "Попробуйте другой путь в истории"}</span> : null}</div>):<p className="library-empty-copy">Концовки появятся после публикации истории.</p>}
+    <Link href={`/story/${story.id}`} className="library-secondary">К истории</Link>
+  </>;
 }

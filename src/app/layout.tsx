@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
 import "./mobile-polish.css";
+import "./reader-archive.css";
 import { TelegramProvider } from "@/lib/telegram/TelegramProvider";
 import { STARTUP_BOOTSTRAP_SRC } from "@/lib/telegram/startup-bootstrap";
 import { RegisterWebApp } from "@/components/ui/PlatformPanel";
