@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+stage.env
+*.auth
+*.key
+*.crt
+*.htpasswd
+local-login.txt
+nginx-stage.conf.template

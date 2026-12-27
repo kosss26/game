@@ -1,0 +1,88 @@
+# Dedicated test only; never use the production project name or volume.
+name: polnoch-cross-stage
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      POSTGRES_DB: polnoch_stage
+      POSTGRES_USER: polnoch_stage
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?stage.env required}
+    volumes:
+      - stage_pgdata:/var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U polnoch_stage -d polnoch_stage"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    mem_limit: 128m
+    networks: [private,mail_ui]
+    environment:
+      MP_SMTP_BIND_ADDR: "0.0.0.0:587"
+      MP_SMTP_TLS_CERT: /config/smtp.crt
+      MP_SMTP_TLS_KEY: /config/smtp.key
+      MP_SMTP_REQUIRE_STARTTLS: "true"
+      MP_SMTP_AUTH_FILE: /config/smtp.auth
+      MP_UI_AUTH_FILE: /config/ui.auth
+      MP_ALLOWED_HOSTS: "localhost:8026,127.0.0.1:8026"
+      MP_MAX_MESSAGES: "100"
+      MP_DISABLE_VERSION_CHECK: "true"
+    volumes:
+      - ${STAGE_STATE_DIR:?stage.env required}/smtp.crt:/config/smtp.crt:ro
+      - ${STAGE_STATE_DIR}/smtp.key:/config/smtp.key:ro
+      - ${STAGE_STATE_DIR}/smtp.auth:/config/smtp.auth:ro
+      - ${STAGE_STATE_DIR}/ui.auth:/config/ui.auth:ro
+    ports: ["127.0.0.1:8026:8025"]
+  app:
+    build: {context: ../.., target: runner}
+    image: polnoch-cross-stage:app
+    restart: unless-stopped
+    mem_limit: 768m
+    env_file: ["${STAGE_STATE_DIR:?stage.env required}/stage.env"]
+    environment:
+      DATA_SOURCE: postgres
+      DATABASE_URL: postgresql://polnoch_stage:${POSTGRES_PASSWORD}@db:5432/polnoch_stage
+      NODE_EXTRA_CA_CERTS: /certs/stage-ca.crt
+      POLNOCH_STAGING: "true"
+      ROBO_MODE: test
+      PAYMENTS_ENABLED: "false"
+      # No production Telegram or Robokassa credentials may be inherited.
+      TELEGRAM_BOT_TOKEN: ""
+      ROBO_PASSWORD1: ""
+      ROBO_PASSWORD2: ""
+    volumes:
+      - ${STAGE_STATE_DIR}/stage-ca.crt:/certs/stage-ca.crt:ro
+    ports: ["127.0.0.1:3218:3000"]
+    networks: [private,web]
+    depends_on:
+      db: {condition: service_healthy}
+      mailpit: {condition: service_started}
+  tools:
+    build: {context: ../.., target: tools}
+    image: polnoch-cross-stage:tools
+    profiles: [tools]
+    env_file: ["${STAGE_STATE_DIR:?stage.env required}/stage.env"]
+    environment:
+      DATA_SOURCE: postgres
+      DATABASE_URL: postgresql://polnoch_stage:${POSTGRES_PASSWORD}@db:5432/polnoch_stage
+      NODE_ENV: production
+      POLNOCH_STAGING: "true"
+      TELEGRAM_BOT_TOKEN: ""
+      ROBO_MODE: test
+      PAYMENTS_ENABLED: "false"
+      ROBO_PASSWORD1: ""
+      ROBO_PASSWORD2: ""
+    networks: [private]
+    depends_on:
+      db: {condition: service_healthy}
+networks:
+  private: {internal: true}
+  mail_ui: {internal: true}
+  web: {}
+volumes:
+  stage_pgdata: {}
