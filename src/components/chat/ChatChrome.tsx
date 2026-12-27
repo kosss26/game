@@ -32,7 +32,7 @@ export function ThreadTabs({
   onOpen: (id: string) => void;
 }) {
   return (
-    <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-2 pb-2">
+    <div className="thread-tabs no-scrollbar flex gap-1.5 overflow-x-auto px-2 pb-2">
       {threads.map(t => {
         const c = getChat(t);
         const group = c.kind === "group";
@@ -46,7 +46,8 @@ export function ThreadTabs({
           <button
             key={t}
             onClick={() => onOpen(t)}
-            className={`relative flex max-w-[180px] shrink-0 items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-left transition active:scale-95 ${
+            aria-pressed={selected}
+            className={`thread-tab relative flex max-w-[180px] shrink-0 items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-left transition active:scale-95 ${
               selected ? "bg-white/[0.11] ring-1 ring-white/15" : "bg-white/[0.04]"
             }`}
           >
@@ -58,7 +59,7 @@ export function ThreadTabs({
               </span>
             </span>
             {n > 0 && !selected && (
-              <span className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
+              <span className="thread-tab-unread absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[11px] font-bold text-white">
                 {n}
               </span>
             )}
