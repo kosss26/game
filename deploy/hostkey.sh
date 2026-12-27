@@ -70,7 +70,7 @@ init() {
     printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 32)"
     printf 'TELEGRAM_WEBHOOK_SECRET=%s\n' "$(openssl rand -hex 24)"
     printf 'CRON_SECRET=%s\n' "$(openssl rand -hex 24)"
-    printf '%s\n' "ADMIN_PASSWORD=$adminpass" 'DATA_SOURCE=postgres' 'ALLOW_WEB_GUESTS=false' 'PRICE_SKIP_DAY_STARS=15' 'PRICE_SEASON_PASS_STARS=99' 'REFERRAL_BONUS_SKIPS=1' 'DEFAULT_WAIT_HOURS=12'
+    printf '%s\n' "ADMIN_PASSWORD=$adminpass" 'DATA_SOURCE=postgres' 'ALLOW_WEB_GUESTS=true' 'PRICE_SKIP_DAY_STARS=15' 'PRICE_SEASON_PASS_STARS=99' 'REFERRAL_BONUS_SKIPS=1' 'DEFAULT_WAIT_HOURS=12'
   } > "$ENV.tmp"
   chmod 600 "$ENV.tmp"
   mv "$ENV.tmp" "$ENV"

@@ -277,3 +277,222 @@ CREATE OR REPLACE FUNCTION grant_skip_credit(p_user_id UUID, p_amount INT)
 RETURNS VOID AS $$
   UPDATE users SET skip_credits = skip_credits + p_amount WHERE id = p_user_id;
 $$ LANGUAGE sql SET search_path = public;
+-- Durable invoice quote and receipts. Apply before serving the new code.
+CREATE TABLE IF NOT EXISTS payment_orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  story_id UUID NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+  product TEXT NOT NULL CHECK (product IN ('skip_day','season_pass')),
+  day_number INT,
+  stars INT NOT NULL CHECK (stars > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  approved_at TIMESTAMPTZ,
+  CHECK ((product='skip_day' AND day_number > 1) OR (product='season_pass' AND day_number IS NULL))
+);
+CREATE TABLE IF NOT EXISTS payment_receipts (
+  charge_id TEXT PRIMARY KEY,
+  invoice_payload TEXT NOT NULL,
+  telegram_id BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  stars INT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','granted','review')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE payment_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment_receipts ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_payment_receipts_status ON payment_receipts(status,created_at);
+
+CREATE OR REPLACE FUNCTION redeem_credit_atomic(p_user_id UUID, p_story_id UUID, p_day_number INT, p_wait_hours DOUBLE PRECISION)
+RETURNS BOOLEAN AS $$
+BEGIN
+  -- Same player is serialized even if two devices submit simultaneously.
+  PERFORM 1 FROM users WHERE id=p_user_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  IF NOT EXISTS (SELECT 1 FROM days d JOIN stories s ON s.id=d.story_id
+      WHERE d.story_id=p_story_id AND d.day_number=p_day_number AND d.status='published'
+        AND s.status='published' AND p_day_number>1 AND (d.unlock_at IS NULL OR d.unlock_at<=now())) THEN RETURN FALSE; END IF;
+  IF p_wait_hours<=0 OR NOT EXISTS (
+    SELECT 1 FROM progresses p JOIN days d ON d.id=p.day_id
+    WHERE p.user_id=p_user_id AND d.story_id=p_story_id AND d.day_number=p_day_number-1 AND p.completed
+      AND p.completed_at IS NOT NULL AND p.completed_at+make_interval(secs=>p_wait_hours*3600)>now()
+  ) THEN RETURN FALSE; END IF;
+  IF EXISTS (SELECT 1 FROM purchases WHERE user_id=p_user_id AND story_id=p_story_id
+    AND (product='season_pass' OR (product='skip_day' AND day_number=p_day_number))) THEN RETURN FALSE; END IF;
+  IF EXISTS (SELECT 1 FROM progresses p JOIN days d ON d.id=p.day_id
+    WHERE p.user_id=p_user_id AND d.story_id=p_story_id AND d.day_number=p_day_number) THEN RETURN FALSE; END IF;
+  UPDATE users SET skip_credits=skip_credits-1 WHERE id=p_user_id AND skip_credits>0;
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  INSERT INTO purchases(user_id,story_id,product,day_number,stars,source)
+    VALUES(p_user_id,p_story_id,'skip_day',p_day_number,0,'credit');
+  RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+
+-- A successful-payment update is either granted exactly once or durably flagged for review.
+-- A database failure rolls back the transaction and the webhook returns 503 for retry.
+CREATE OR REPLACE FUNCTION accept_stars_payment(p_charge_id TEXT, p_payload TEXT, p_telegram_id BIGINT, p_currency TEXT, p_stars INT)
+RETURNS TEXT AS $$
+DECLARE
+  receipt payment_receipts%ROWTYPE;
+  ord payment_orders%ROWTYPE;
+BEGIN
+  INSERT INTO payment_receipts(charge_id,invoice_payload,telegram_id,currency,stars)
+    VALUES(p_charge_id,p_payload,p_telegram_id,p_currency,p_stars) ON CONFLICT DO NOTHING;
+  SELECT * INTO receipt FROM payment_receipts WHERE charge_id=p_charge_id FOR UPDATE;
+  IF receipt.invoice_payload<>p_payload OR receipt.telegram_id<>p_telegram_id OR receipt.currency<>p_currency OR receipt.stars<>p_stars THEN
+    RETURN 'review';
+  END IF;
+  IF receipt.status='granted' THEN RETURN 'duplicate'; END IF;
+  IF p_payload !~ '^order:[0-9a-fA-F-]{36}$' OR p_currency<>'XTR' OR p_stars<=0 THEN
+    UPDATE payment_receipts SET status='review' WHERE charge_id=p_charge_id;
+    RETURN 'review';
+  END IF;
+  SELECT o.* INTO ord FROM payment_orders o JOIN users u ON u.id=o.user_id
+    WHERE o.id::text=substring(p_payload from 7) AND u.telegram_id=p_telegram_id AND o.approved_at IS NOT NULL AND o.stars=p_stars;
+  IF NOT FOUND THEN
+    UPDATE payment_receipts SET status='review' WHERE charge_id=p_charge_id;
+    RETURN 'review';
+  END IF;
+  PERFORM 1 FROM users WHERE id=ord.user_id FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM purchases WHERE user_id=ord.user_id AND story_id=ord.story_id AND (product='season_pass' OR (ord.product='skip_day' AND product='skip_day' AND day_number=ord.day_number)) AND telegram_charge_id IS DISTINCT FROM p_charge_id) THEN
+    UPDATE payment_receipts SET status='review' WHERE charge_id=p_charge_id;
+    RETURN 'review';
+  END IF;
+  IF EXISTS (SELECT 1 FROM payment_receipts WHERE invoice_payload=p_payload AND status='granted' AND charge_id<>p_charge_id) THEN
+    UPDATE payment_receipts SET status='review' WHERE charge_id=p_charge_id;
+    RETURN 'review';
+  END IF;
+  INSERT INTO purchases(user_id,story_id,product,day_number,stars,source,telegram_charge_id)
+    VALUES(ord.user_id,ord.story_id,ord.product,ord.day_number,p_stars,'stars',p_charge_id)
+    ON CONFLICT (telegram_charge_id) DO NOTHING;
+  -- Do not acknowledge conflicting historical charge identifiers.
+  IF NOT EXISTS(SELECT 1 FROM purchases WHERE telegram_charge_id=p_charge_id AND user_id=ord.user_id
+    AND story_id=ord.story_id AND product=ord.product AND day_number IS NOT DISTINCT FROM ord.day_number AND stars=p_stars) THEN
+    UPDATE payment_receipts SET status='review' WHERE charge_id=p_charge_id;
+    RETURN 'review';
+  END IF;
+  UPDATE payment_receipts SET status='granted' WHERE charge_id=p_charge_id;
+  RETURN 'granted';
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE TABLE IF NOT EXISTS product_events (
+ event_key TEXT PRIMARY KEY,
+ user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ story_id UUID REFERENCES stories(id) ON DELETE SET NULL,
+ day_id UUID REFERENCES days(id) ON DELETE SET NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('open','story_view','chapter_start','first_choice','chapter_finish','story_finish','waiting','invoice','share')),
+ source TEXT NOT NULL DEFAULT 'unknown',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE product_events ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_product_events_kind_time ON product_events(kind,created_at);
+CREATE INDEX IF NOT EXISTS idx_product_events_user_time ON product_events(user_id,created_at);
+-- Lifetime immutable counts + 30-day matured UTC-day retention cohorts.
+CREATE OR REPLACE FUNCTION get_product_analytics()
+RETURNS JSONB AS $$
+WITH opens AS (
+ SELECT user_id, (created_at AT TIME ZONE 'UTC')::date AS d, source FROM product_events WHERE kind='open'
+), first_open AS (
+ SELECT DISTINCT ON(user_id) user_id,d,source FROM opens ORDER BY user_id,d
+), cohort AS (
+ SELECT f.user_id,f.d, f.source,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+1) AS r1,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+3) AS r3,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+7) AS r7
+ FROM first_open f WHERE f.d >= (now() AT TIME ZONE 'UTC')::date-30
+), stages AS (
+ SELECT kind, count(DISTINCT user_id)::int AS readers, count(*)::int AS events FROM product_events GROUP BY kind
+), sources AS (
+ SELECT f.source, count(*)::int AS readers,
+ count(*) FILTER(WHERE EXISTS(SELECT 1 FROM purchases p WHERE p.user_id=f.user_id AND p.source='stars'))::int AS buyers
+ FROM first_open f GROUP BY f.source
+), story_revenue AS (
+ SELECT s.title,count(p.id)::int AS purchases,coalesce(sum(p.stars),0)::int AS stars
+ FROM stories s LEFT JOIN purchases p ON p.story_id=s.id AND p.source='stars' GROUP BY s.id,s.title
+)
+SELECT jsonb_build_object(
+ 'stages',coalesce((SELECT jsonb_agg(stages) FROM stages),'[]'::jsonb),
+ 'sources',coalesce((SELECT jsonb_agg(sources) FROM sources),'[]'::jsonb),
+ 'storyRevenue',coalesce((SELECT jsonb_agg(story_revenue) FROM story_revenue),'[]'::jsonb),
+ 'retention', (SELECT jsonb_build_object(
+ 'd1',count(*) FILTER(WHERE r1 AND d<=(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-1),
+ 'd3',count(*) FILTER(WHERE r3 AND d<=(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-3),
+ 'd7',count(*) FILTER(WHERE r7 AND d<=(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
+ 'paymentReview',(SELECT count(*) FROM payment_receipts WHERE status='review')
+);
+$$ LANGUAGE sql STABLE SET search_path=public;
+
+CREATE OR REPLACE FUNCTION approve_stars_order(p_id UUID,p_telegram_id BIGINT,p_stars INT)
+RETURNS BOOLEAN AS $$
+DECLARE ord payment_orders%ROWTYPE;
+BEGIN
+  SELECT o.* INTO ord FROM payment_orders o JOIN users u ON u.id=o.user_id
+   WHERE o.id=p_id AND u.telegram_id=p_telegram_id AND o.stars=p_stars
+   AND o.created_at>now()-interval '24 hours';
+  IF NOT FOUND THEN RETURN FALSE; END IF;
+  PERFORM 1 FROM users WHERE id=ord.user_id FOR UPDATE;
+  IF EXISTS(SELECT 1 FROM payment_receipts WHERE invoice_payload='order:'||p_id::text AND status='granted') THEN RETURN FALSE; END IF;
+  IF EXISTS(SELECT 1 FROM payment_orders other WHERE other.user_id=ord.user_id AND other.story_id=ord.story_id
+    AND other.id<>p_id AND other.approved_at>now()-interval '10 minutes'
+    AND NOT EXISTS(SELECT 1 FROM payment_receipts r WHERE r.invoice_payload='order:'||other.id::text AND r.status='granted')) THEN RETURN FALSE; END IF;
+  UPDATE payment_orders SET approved_at=now() WHERE id=p_id;
+  RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+ALTER TABLE progresses ADD COLUMN IF NOT EXISTS notify_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS idx_progresses_notify_attempt ON progresses(notify_attempt_at) WHERE completed=TRUE AND notified_at IS NULL;
+CREATE OR REPLACE FUNCTION claim_chapter_notice(p_progress_id UUID)
+RETURNS BOOLEAN AS $$
+BEGIN
+ UPDATE progresses SET notify_attempt_at=now()+interval '5 minutes'
+ WHERE id=p_progress_id AND completed AND notified_at IS NULL AND notify_attempt_at<=now();
+ RETURN FOUND;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE OR REPLACE FUNCTION get_day_funnels()
+RETURNS JSONB AS $$
+ SELECT COALESCE(jsonb_agg(q ORDER BY q.sort_order,q.title),'[]'::jsonb)
+ FROM (
+ SELECT s.id AS "storyId", s.title, s.sort_order,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('dayNumber',d.day_number,'title',d.title,
+ 'started',(SELECT count(*) FROM progresses p WHERE p.day_id=d.id),
+ 'completed',(SELECT count(*) FROM progresses p WHERE p.day_id=d.id AND p.completed)) ORDER BY d.day_number)
+ FROM days d WHERE d.story_id=s.id),'[]'::jsonb) AS days
+ FROM stories s
+ ) q;
+$$ LANGUAGE sql STABLE SET search_path=public;
+-- Explicitly shared, spoiler-free comparisons. Only aggregate agreement is returned.
+CREATE TABLE IF NOT EXISTS ending_shares (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ story_id UUID NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+ choices JSONB NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE ending_shares ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_ending_shares_created ON ending_shares(created_at);
+-- Chapter start/finish events are committed with progress itself (not a second network request).
+CREATE OR REPLACE FUNCTION append_progress_events()
+RETURNS TRIGGER AS $$
+BEGIN
+ IF TG_OP='INSERT' THEN
+   INSERT INTO product_events(event_key,user_id,story_id,day_id,kind)
+    VALUES(NEW.user_id::text||':chapter_start:'||NEW.id::text,NEW.user_id,NEW.story_id,NEW.day_id,'chapter_start')
+    ON CONFLICT DO NOTHING;
+ END IF;
+ IF NEW.completed AND (TG_OP='INSERT' OR NOT OLD.completed) THEN
+   INSERT INTO product_events(event_key,user_id,story_id,day_id,kind)
+    VALUES(NEW.user_id::text||':chapter_finish:'||NEW.id::text,NEW.user_id,NEW.story_id,NEW.day_id,'chapter_finish')
+    ON CONFLICT DO NOTHING;
+   IF NEW.flags ? '__ending' THEN
+     INSERT INTO product_events(event_key,user_id,story_id,day_id,kind)
+       VALUES(NEW.user_id::text||':story_finish:'||NEW.id::text,NEW.user_id,NEW.story_id,NEW.day_id,'story_finish')
+       ON CONFLICT DO NOTHING;
+   END IF;
+ END IF;
+ RETURN NEW;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+DROP TRIGGER IF EXISTS append_progress_events_trigger ON progresses;
+CREATE TRIGGER append_progress_events_trigger AFTER INSERT OR UPDATE OF completed ON progresses FOR EACH ROW EXECUTE FUNCTION append_progress_events();
+CREATE INDEX IF NOT EXISTS idx_progresses_day_completed ON progresses(day_id,completed);

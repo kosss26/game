@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getChoiceStats, getStoryView, type StoryView } from "@/lib/actions/player";
+import { getChoiceStats, getStoryView, getCatalog, setChapterNotifications, type CatalogItem, type StoryView } from "@/lib/actions/player";
 import { JournalPanel } from "@/components/journal/JournalPanel";
 import { dismissPhoto } from "@/lib/utils/modal-scroll";
 import { useApp, useBackButton } from "@/lib/telegram/TelegramProvider";
@@ -14,6 +14,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Countdown } from "@/components/ui/Countdown";
 import { CoverArt } from "@/components/ui/CoverArt";
 import { useUnlock } from "./useUnlock";
+import { createEndingComparison, storyInvitationLink } from "@/lib/actions/comparisons";
+import { makeEndingCard } from "@/lib/game/ending-card";
 
 interface Props {
   storyId: string;
@@ -42,11 +44,14 @@ interface MadeChoice {
 }
 
 export function DayComplete(p: Props) {
-  const { token, haptic } = useApp();
+  const { token, haptic, share } = useApp();
   const invitation = useInviteFriend();
   const router = useRouter();
   const [journal,setJournal]=useState(false);
   useBackButton(()=>{if(dismissPhoto())return;if(journal)setJournal(false);else p.onStory()});
+  const [compareError,setCompareError]=useState(false);
+  const [cardBusy,setCardBusy]=useState(false);
+  const [recommendations, setRecommendations] = useState<CatalogItem[]>([]);
   const [view, setView] = useState<StoryView | null>(null);
   const [stats, setStats] = useState<Record<string, Record<string, number>> | null>(null);
 
@@ -72,6 +77,7 @@ export function DayComplete(p: Props) {
   useEffect(() => {
     haptic("success");
     refresh();
+    if (p.isLastDay) getCatalog(token).then(items => setRecommendations(items.filter(i => i.id !== p.storyId && i.status === "new").sort((a,b) => (a.minutesPerDay || 0)-(b.minutesPerDay || 0)))).catch(() => undefined);
     if (made.length) getChoiceStats(made.map(m => m.sceneId)).then(setStats).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -105,7 +111,20 @@ export function DayComplete(p: Props) {
           </blockquote>
         )}
 
-        {p.isLastDay && <button className="btn-primary mt-6 w-full" onClick={()=>router.push("/")}><Icon name="book" size={18}/>Выбрать следующую историю</button>}
+        {p.isLastDay && <section className="mt-6 card p-4 space-y-3">
+          <h2 className="text-lg font-display">Какая история дальше?</h2>
+          {[recommendations[0], recommendations.length > 1 ? recommendations[recommendations.length-1] : undefined].filter((i): i is CatalogItem => !!i).map((item, index) => <button key={item.id} className="btn-secondary w-full text-left" onClick={()=>router.push(`/story/${item.id}`)}>{index === 0 ? "Короткое расследование" : "Глубокая история"} · {item.title} · ≈{item.minutesPerDay} мин/глава</button>)}
+          <button className="btn-primary w-full" onClick={()=>router.push("/")}>Все истории</button>
+          <button className="btn-secondary w-full" disabled={cardBusy} onClick={async()=>{setCardBusy(true);try{
+            const file=await makeEndingCard(p.storyTitle,p.coverStyle,view?.endingsUnlocked.length||1,allEndings.length);
+            const url=await storyInvitationLink(p.storyId)||`${location.origin}/story/${p.storyId}`;
+            if(navigator.canShare?.({files:[file]})) {await navigator.share({files:[file],text:"А какую концовку получишь ты?",url});}
+            else {const link=document.createElement("a");const blob=URL.createObjectURL(file);link.href=blob;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(blob),1000);}
+          } catch {share(`${location.origin}/story/${p.storyId}`, `🌙 Полночь · Я прошёл «${p.storyTitle}». А какую концовку получишь ты?`)} finally {setCardBusy(false)}}}>Карточка финала без спойлеров</button>
+          <button className="btn-secondary w-full" onClick={async()=>share(await storyInvitationLink(p.storyId)||`${location.origin}/story/${p.storyId}`, `🌙 Полночь · Я прошёл «${p.storyTitle}». А какую концовку получишь ты?`)}>Пригласить в эту историю</button>
+          <button className="btn-secondary w-full" disabled={cardBusy} onClick={async()=>{setCardBusy(true);setCompareError(false);try{const code=await createEndingComparison(token,p.storyId);if(!code){setCompareError(true);return;}share(await storyInvitationLink(code,true)||`${location.origin}/compare/${code}`,"🌙 Сравним наши решения? Ссылка покажет только число совпадений, без отдельных ответов и спойлеров.")}catch{setCompareError(true)}finally{setCardBusy(false)}}}>Сравнить решения с другом</button>
+          {compareError&&<p role="alert" className="text-sm text-muted">Не удалось создать приглашение. Попробуйте позже.</p>}
+        </section>}
 
         {/* Следующая глава */}
         {!p.isLastDay && (
@@ -124,12 +143,13 @@ export function DayComplete(p: Props) {
                 onBuy={() => unlock.buy("skip_day", next.dayNumber)}
                 onPass={() => unlock.buy("season_pass")}
                 onReady={refresh}
+                onNotify={async()=>{await setChapterNotifications(token,true,new Date().getTimezoneOffset());refresh()}}
               />
             ) : (
               <div className="text-center">
                 <p className="text-[13px] font-semibold uppercase tracking-[0.08em] text-faint">Глава {p.dayNumber + 1}</p>
                 <p className="mt-2 text-[16px] font-medium text-fg">Скоро продолжение</p>
-                <p className="mt-1 text-[14px] text-muted">Мы пришлём сообщение в Telegram, как только откроется новая глава.</p>
+                <p className="mt-1 text-[14px] text-muted">Уведомления о новых главах можно включить в профиле.</p>
               </div>
             )}
           </section>
@@ -259,6 +279,7 @@ function NextDay({
   onBuy,
   onPass,
   onReady,
+  onNotify,
 }: {
   next: StoryView["days"][number];
   view: StoryView;
@@ -270,6 +291,7 @@ function NextDay({
   onBuy: () => void;
   onPass: () => void;
   onReady: () => void;
+  onNotify: () => void;
 }) {
   const playable = next.status === "available" || next.status === "in_progress";
   return (
@@ -289,7 +311,7 @@ function NextDay({
           <div className="mt-4 flex items-center gap-3 rounded-2xl bg-white/[0.04] px-4 py-3">
             <Icon name="clock" className="text-accent" />
             <div>
-              <p className="text-[13px] text-faint">Откроется через</p>
+              <p className="text-[13px] text-faint">Откроется {new Date(next.unlocksAt).toLocaleString("ru-RU", {day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})} по местному времени</p>
               <p className="text-[20px] font-semibold text-fg">
                 <Countdown until={next.unlocksAt} onDone={onReady} />
               </p>
@@ -305,13 +327,13 @@ function NextDay({
                 <Icon name="bolt" size={18} /> Не ждать · {view.prices.skipDay} ⭐
               </button>
             ) : null}
-            {view.paymentsEnabled && !view.hasPass && (
+            {view.paymentsEnabled && !view.hasPass && view.prices.seasonPass > 0 && (
               <button className="btn-secondary w-full" disabled={busy} onClick={onPass}>
                 Вся история без ожидания · {view.prices.seasonPass} ⭐
               </button>
             )}
           </div>
-          <p className="mt-3 text-center text-[12.5px] text-faint">Пришлём уведомление в Telegram, когда глава откроется</p>
+          {!view.isGuest && <button className="btn-secondary mt-3 w-full" disabled={view.notificationsEnabled || busy} onClick={onNotify}>{view.notificationsEnabled ? "Напоминания включены" : "Напомнить мне"}</button>}
         </>
       )}
 

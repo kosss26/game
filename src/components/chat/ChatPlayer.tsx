@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Character, ChatConfig, Flags, HistoryEntry, ProgressState, SnapshotChoice, SnapshotData, SnapshotScene, StoryMeta } from "@/lib/types/database";
 import { applyChoice, applyInput, buildRuntime, isActionChoice, nextAfter, resolve, stripAction, type Step } from "@/lib/engine/runtime";
-import { saveProgress, recordChoice, completeDay } from "@/lib/actions/player";
+import { saveProgress, completeDay } from "@/lib/actions/player";
 import { useApp, useBackButton, type Speed } from "@/lib/telegram/TelegramProvider";
 import { MessageList, TypingBubble, DayDivider, previewText } from "./Messages";
 import { storyClocks } from "@/lib/game/story-clock";
@@ -118,6 +118,7 @@ export function ChatPlayer(props: ChatPlayerProps) {
   const [log, setLog] = useState<HistoryEntry[]>(() => initial?.history || []);
   const [ui, setUi] = useState<Ui>({ kind: "running" });
   const [showSettings, setShowSettings] = useState(false);
+  const [metersOpen,setMetersOpen]=useState(false);
   const [endReady, setEndReady] = useState(false);
   const endResult = useRef<{ history: HistoryEntry[]; flags: Flags; ending: string | null } | null>(null);
   const [appAway,setAppAway] = useState(false);
@@ -461,7 +462,6 @@ export function ChatPlayer(props: ChatPlayerProps) {
         ...(action ? { hidden: true } : {}),
         ...(threadOf(ui.step.scene) !== MAIN ? { thread: threadOf(ui.step.scene) } : {}),
       });
-      if (!preview) recordChoice(token, { storyId, dayId, sceneId, choiceId: option.id }).catch(() => undefined);
       const res = applyChoice(rt, sceneId, option, flagsRef.current);
       flagsRef.current = res.flags;
       syncClues(res.flags);
@@ -469,7 +469,7 @@ export function ChatPlayer(props: ChatPlayerProps) {
       scheduleSave();
       run(res.pointer);
     },
-    [ui, haptic, append, preview, token, storyId, dayId, rt, scheduleSave, run, syncClues]
+    [ui, haptic, append, rt, scheduleSave, run, syncClues]
   );
 
   const onInput = useCallback(
@@ -643,7 +643,7 @@ export function ChatPlayer(props: ChatPlayerProps) {
         : "Новые сообщения";
 
   return (
-    <div className="chat-bg play-chat px-safe relative flex h-[100dvh] flex-col overflow-hidden">
+    <div className="chat-bg play-chat px-safe relative flex h-[100dvh] flex-col overflow-hidden" style={{"--story-glow": /^#[0-9a-f]{6}$/i.test(props.storyMeta?.accent || "") ? props.storyMeta?.accent : "#8b69c8"} as React.CSSProperties}>
       {saveFailed && <div role="alert" className="relative z-30 bg-raised px-4 py-3 text-sm text-fg">Не удалось сохранить прогресс. Проверьте связь. <button className="underline" onClick={() => void queue.flush()}>Повторить</button></div>}
       {/* Шапка */}
       <header className="glass relative z-20 border-b border-white/[0.06] pt-safe">
@@ -676,7 +676,7 @@ export function ChatPlayer(props: ChatPlayerProps) {
             <Icon name="more" size={26} strokeWidth={3} />
           </button>
         </div>
-        {props.storyMeta?.meters && <MeterBar meters={props.storyMeta.meters} flags={hudFlags} />}
+        {props.storyMeta?.meters && <div><button className="chat-meter-toggle" aria-expanded={metersOpen} onClick={()=>setMetersOpen(v=>!v)}>{metersOpen?"Скрыть показатели":"Показатели истории"} <Icon name="chevron" size={14}/></button>{metersOpen&&<MeterBar meters={props.storyMeta.meters} flags={hudFlags} />}</div>}
         {threaded && threadsSeen.length > 1 && (
           <ThreadTabs
             threads={threadsSeen}

@@ -65,3 +65,10 @@ test('a stale client payload cannot truncate a fresher confirmed journal',()=>{
  const saved=buildJournal('Story',[source([entry('1','First'),entry('2','Later')])],chars,meta);
  expect(withLiveJournal(saved,old,chars,meta)).toBe(saved);
 });
+test('author-selected recap is shown only when actual flag is set in that chapter',()=>{
+  const decisions=[{chapter:1,flag:'sent',text:'Отправили семье'}];
+  const chosen=buildJournal('Story',[source([entry('reply:s:c','Написать ему',{kind:'reply',speaker:'me'})],{sent:true})],chars,{recap_decisions:decisions});
+  expect(recapMemory(chosen).keyDecision).toBe('Отправили семье');
+  const absent=buildJournal('Story',[source([entry('1','Сюжет')],{})],chars,{recap_decisions:decisions});
+  expect(recapMemory(absent).keyDecision).toBeUndefined();
+});

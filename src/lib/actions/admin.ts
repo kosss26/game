@@ -303,8 +303,9 @@ export async function getAnalytics(): Promise<{
     supabase.from("stories").select("id, title").order("sort_order", { ascending: true }),
   ]);
 
-  const funnels = [];
-  for (const s of (stories || []) as Array<{ id: string; title: string }>) {
+  const {data: aggregated,error: aggregateError}=await supabase.rpc("get_day_funnels");
+  const funnels: Array<{storyId:string;title:string;days:DayFunnel[]}> = !aggregateError && Array.isArray(aggregated) ? aggregated : [];
+  if(aggregateError) for (const s of (stories || []) as Array<{ id: string; title: string }>) {
     const { data: days } = await supabase.from("days").select("id, day_number, title").eq("story_id", s.id).order("day_number", { ascending: true });
     const out: DayFunnel[] = [];
     for (const d of (days || []) as Array<{ id: string; day_number: number; title: string }>) {
@@ -333,4 +334,25 @@ export async function getAnalytics(): Promise<{
 export async function getRecentErrors(): Promise<ErrorRow[]> {
   await requireAdmin();
   return recentErrors(24 * 60, 30);
+}
+
+export interface ProductAnalytics {
+  stages:Array<{kind:string;readers:number;events:number}>;
+  sources:Array<{source:string;readers:number;buyers:number}>;
+  storyRevenue:Array<{title:string;purchases:number;stars:number}>;
+  retention:{d1:number;n1:number;d3:number;n3:number;d7:number;n7:number};
+  paymentReview:number;
+}
+export async function getProductAnalytics():Promise<ProductAnalytics|null> {
+  await requireAdmin();
+  const client=await db();
+  const {data,error}=await client.rpc("get_product_analytics");
+  return error ? null : data as ProductAnalytics;
+}
+
+/** Limited owner-only review queue; no public player endpoints expose financial identifiers. */
+export async function getPaymentReview():Promise<Array<{charge_id:string;telegram_id:number;currency:string;stars:number;created_at:string}>>{
+ await requireAdmin();const client=await db();
+ const {data,error}=await client.from("payment_receipts").select("charge_id,telegram_id,currency,stars,created_at").eq("status","review").order("created_at",{ascending:false}).limit(30);
+ return error?[]:data||[];
 }

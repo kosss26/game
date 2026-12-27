@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getProfile, type ProfileStory, type ProfileView } from "@/lib/actions/player";
+import { getProfile, setChapterNotifications, type ProfileStory, type ProfileView } from "@/lib/actions/player";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
 import { useApp, useBackButton, type Speed } from "@/lib/telegram/TelegramProvider";
 import { ReadingControls } from "@/components/chat/ReadingControls";
@@ -25,6 +25,7 @@ export function ProfileScreen() {
   const invitation = useInviteFriend();
   const [view, setView] = useState<ProfileView | null>(null);
   const [failed, setFailed] = useState(false);
+  const [noticeBusy,setNoticeBusy]=useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const load = () => {
     setFailed(false);
@@ -53,6 +54,7 @@ export function ProfileScreen() {
           <h2 id="reading-heading" className="library-section-title">Настройки чтения</h2>
           <div className="library-settings library-panel">
             <ReadingControls />
+            {!view.isGuest && <div className="library-timer-setting"><div><h3 id="notice-label">Новые главы</h3><p>Уведомления в Telegram, кроме 22:00–09:00</p></div><button type="button" role="switch" aria-checked={!!view.notificationsEnabled} aria-labelledby="notice-label" disabled={noticeBusy} className={`library-switch${view.notificationsEnabled?" is-on":""}`} onClick={async()=>{setNoticeBusy(true);try {const result=await setChapterNotifications(token,!view.notificationsEnabled,new Date().getTimezoneOffset());if(result.ok)load()} finally{setNoticeBusy(false)}}}><span/></button></div>}
             <h3 id="speed-label">Скорость переписки</h3>
             <div className="library-speed" role="group" aria-labelledby="speed-label" aria-describedby="speed-hint">
               {SPEEDS.map(option => <button key={option.id} type="button" aria-pressed={speed === option.id} onClick={() => { haptic("select"); setSpeed(option.id); }} className={speed === option.id ? "is-selected" : ""}>{option.title}</button>)}

@@ -180,17 +180,19 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
     setReady(false);
     setAuthError(false);
     (async () => {
-      const tg = await waitForTelegram(controller.signal);
+      const launch = /(?:^|[?#&])tgWebApp(?:Data|Version|Platform|StartParam)=/.test(window.location.hash + "&" + window.location.search) || !!(window as Window & {TelegramWebviewProxy?:unknown}).TelegramWebviewProxy || window.parent !== window;
+      const tg = await waitForTelegram(controller.signal, launch ? 8000 : 500);
       if (cancelled) return;
       // A missing SDK must not silently turn a Telegram player into a new guest.
-      if (!tg) {
+      if (!tg && launch) {
         setAuthError(true);
         setReady(true);
         return;
       }
       const inTelegram = !!tg && !!tg.initData;
+      if (launch && !inTelegram) { setAuthError(true); setReady(true); return; }
       // Release Telegram's native loading screen before any network sign-in.
-      try { tg.ready(); } catch { /* old clients */ }
+      try { tg?.ready(); } catch { /* old clients */ }
       if (tg && inTelegram) {
         removeInsetListeners = setupTelegramViewport(tg, document.documentElement.style, () => window.Telegram?.WebView?.postEvent("web_app_request_viewport", false));
         try {
@@ -205,7 +207,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       }
 
       const res = await withTimeout(
-        signIn({ initData: inTelegram ? tg.initData : null, token: safeGet(TOKEN_KEY) }),
+        signIn({ initData: inTelegram ? tg?.initData : null, token: safeGet(TOKEN_KEY), source: new URLSearchParams(location.search).get("utm_source") || (inTelegram ? "telegram" : "web") }),
         15_000,
       ).catch(() => null);
       if (cancelled) return;
@@ -213,6 +215,12 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
         safeSet(TOKEN_KEY, res.token);
         setSession({ token: res.token, user: res.user, isAdmin: res.isAdmin });
         setAuthError(false);
+        const start = inTelegram && tg?.initData ? new URLSearchParams(tg.initData).get("start_param") : null;
+        const deep = start?.match(/^(story|compare)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+        if (deep && location.pathname === "/") {
+          const key="pl_start_consumed:"+start;
+          try {if(!sessionStorage.getItem(key)){sessionStorage.setItem(key,"1");location.replace(`/${deep[1]}/${deep[2]}`);return;}} catch {location.replace(`/${deep[1]}/${deep[2]}`);return;}
+        }
       } else {
         setAuthError(true);
       }

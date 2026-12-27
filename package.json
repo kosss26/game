@@ -14,7 +14,8 @@
     "bot:setup": "node --env-file-if-exists=.env.local --import tsx scripts/bot-setup.ts",
     "check": "npm run typecheck && npm run lint && npm test && npm run test:worker",
     "test:worker": "node --test deploy/cloudflare-relay.test.mjs",
-    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs"
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "test:db": "node scripts/payment-db-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0",
@@ -25,6 +26,7 @@
     "server-only": "^0.0.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/jest": "^29.5.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",

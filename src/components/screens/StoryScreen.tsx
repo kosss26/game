@@ -86,7 +86,7 @@ export function StoryScreen({ storyId }: { storyId: string }) {
       </div>
       {view.storyFree && <section className="story-free library-panel" aria-label="Бесплатная история">
         <span className="story-free-icon"><Icon name="gift" size={22} /></span>
-        <span><strong>Вся история — бесплатно</strong><span>Все {chaptersLabel(days.length + view.upcomingDays)} открываются сразу, без ожидания и оплаты.</span></span>
+        <span><strong>Вся история — бесплатно</strong><span>Все {chaptersLabel(days.length + view.upcomingDays)} бесплатны. Читайте по порядку, без ожидания между главами.</span></span>
       </section>}
       {preview && <aside className="story-preview library-panel" aria-label="Сообщение из истории">
         <p className="story-preview-sender"><span style={{ backgroundColor: speaker?.color || "#b08af7" }} />{speaker?.name || "Неизвестный номер"}</p>
@@ -110,7 +110,7 @@ export function StoryScreen({ storyId }: { storyId: string }) {
       </section>
       {(completed>0||days.some(d=>d.status==="in_progress"))&&<button className="story-secondary journal-story-button" onClick={()=>setJournal(true)}><Icon name="book" size={18}/>Журнал истории</button>}
       {journal&&<JournalPanel storyId={storyId} onClose={()=>setJournal(false)}/>}
-      {view.paymentsEnabled && !view.hasPass && !finished && days.length > 1 && <section className="story-pass library-panel"><h2>Без ожидания</h2><p>Все главы этой истории открываются сразу после предыдущей.</p><button className="story-secondary" disabled={unlock.busy} onClick={() => unlock.buy("season_pass")}>Открыть за {view.prices.seasonPass} ⭐</button></section>}
+      {view.paymentsEnabled && !view.hasPass && !finished && view.prices.seasonPass > 0 && <section className="story-pass library-panel"><h2>Без ожидания</h2><p>Все оставшиеся главы открываются после предыдущей без ожидания. {view.seasonQuote && `По отдельности: ${view.seasonQuote.separate} ⭐ · экономия ${view.seasonQuote.separate - view.seasonQuote.price} ⭐` }</p><button className="story-secondary" disabled={unlock.busy} onClick={() => unlock.buy("season_pass")}>Открыть за {view.prices.seasonPass} ⭐</button></section>}
       {view.hasPass && <p className="story-help"><Icon name="bolt" size={15} /> Сезонный пропуск активен</p>}
       {characters.length > 0 && <details className="story-extras"><summary>Персонажи<Icon name="chevron" size={17} /></summary><div className="story-character-list">{characters.map(([id, character]) => <div key={id}><Avatar id={id} character={character} size={36} /><p><strong>{character.name}</strong><span>{character.bio}</span></p></div>)}</div></details>}
       {endings.length > 0 && (completed > 0 || view.endingsUnlocked.length > 0) && <details className="story-extras"><summary>Коллекция концовок<span>{view.endingsUnlocked.length} из {endings.length}</span><Icon name="chevron" size={17} /></summary><div className="story-ending-list">{endings.map(([id, ending]) => { const found = view.endingsUnlocked.includes(id); return <span key={id} className={found ? "is-found" : ""}><Icon name={found ? "star" : "lock"} size={13} />{found ? ending.title : ending.secret ? "Секретная концовка" : "Неоткрытая концовка"}</span>; })}</div></details>}

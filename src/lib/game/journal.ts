@@ -1,7 +1,7 @@
 import type { Character, Flags, HistoryEntry, StoryMeta } from '@/lib/types/database';
 
 export interface JournalSource { dayId:string; progressId:string; number:number; title:string; history:HistoryEntry[]; flags:Flags; updatedAt:string }
-export interface JournalChapter { dayId:string; progressId:string; number:number; title:string; readCount:number; events:HistoryEntry[]; materials:HistoryEntry[]; decisions:HistoryEntry[]; recent:HistoryEntry[] }
+export interface JournalChapter { dayId:string; progressId:string; number:number; title:string; readCount:number; events:HistoryEntry[]; materials:HistoryEntry[]; decisions:HistoryEntry[]; recent:HistoryEntry[]; keyDecision?:string }
 export interface JournalPerson { character:Character; firstChapter:number; lastLine?:string }
 export interface JournalView { title:string; runs:Record<string,string>; chapters:JournalChapter[]; people:Record<string,JournalPerson>; clues:Array<{id:string;title:string;text:string}> }
 export const RECAP_AFTER_MS=6*60*60*1000;
@@ -31,7 +31,7 @@ export function buildJournal(title:string,sources:JournalSource[],characters:Rec
     }
     for(const [id,value] of Object.entries(source.flags))if(id.startsWith('clue_')&&value!==false&&value!==0&&value!==''&&value!==undefined)found.add(id.slice(5));
   }
-  return {title,runs:Object.fromEntries(ordered.map(s=>[s.dayId,s.progressId])),chapters:ordered.map(chapterMemory).filter(c=>c.events.length||c.materials.length||c.decisions.length||c.recent.length),people,
+  return {title,runs:Object.fromEntries(ordered.map(s=>[s.dayId,s.progressId])),chapters:ordered.map(source=>({...chapterMemory(source),keyDecision:meta.recap_decisions?.find(r=>r.chapter===source.number && source.flags[r.flag]===true)?.text})).filter(c=>c.events.length||c.materials.length||c.decisions.length||c.recent.length),people,
     clues:Object.entries(meta.clues||{}).filter(([id])=>found.has(id)).map(([id,c])=>({id,title:c.title,text:c.text}))};
 }
 /** Merge only the currently open run; never resurrect a reset run's local history. */
@@ -46,7 +46,7 @@ export function withLiveJournal(saved:JournalView,live:JournalSource,characters:
 }
 export function recapMemory(view:JournalView) {
   const chapter=view.chapters[view.chapters.length-1];
-  return {chapter,events:chapter?.events.slice(-2)||[],messages:chapter?.recent.slice(-2)||[],decision:chapter?.decisions.slice(-1)[0]};
+  return {chapter,keyDecision:chapter?.keyDecision,events:chapter?.events.slice(-2)||[],messages:chapter?.recent.slice(-2)||[],decision:chapter?.decisions.slice(-1)[0]};
 }
 
 export function readingStampKey(userId:string,storyId:string):string { return `pl_last_read:${userId}:${storyId}`; }

@@ -21,7 +21,7 @@ export function ReturnRecap({storyId,title,dayNumber,onContinue,onBack,live,char
       <span className="return-chapter">Глава {recap.chapter.number} · {recap.chapter.title}</span>
       {recap.events.map((h,i)=><blockquote key={`${h.id}:${i}`}>{readableMemory(h.text)}</blockquote>)}
       {recap.messages.map((h,i)=><div className="return-message" key={`${h.id}:${i}`}><small>{data?.people[h.character||'']?.character.name||'Из переписки'}</small><p>{readableMemory(h.text).slice(0,360)}{readableMemory(h.text).length>360?'…':''}</p></div>)}
-      {recap.decision&&<div className="return-decision"><small>{recap.decision.hidden?'Вы решили':'Ваш последний ответ'}</small><p>«{recap.decision.text}»</p></div>}
+      {recap.keyDecision?<div className="return-decision"><small>Ключевое решение</small><p>{recap.keyDecision}</p></div>:recap.decision&&<div className="return-decision"><small>{recap.decision.hidden?'Вы решили':'Ваш последний ответ'}</small><p>«{recap.decision.text}»</p></div>}
     </>}
     {data&&!recap?.chapter&&<p className="journal-empty">Вы готовы продолжить историю.</p>}
     <div className="return-actions"><button className="btn-primary w-full" onClick={onContinue}>Продолжить историю</button><button className="library-secondary" onClick={()=>setJournal(true)}>Открыть журнал</button><p>Можно сразу продолжить — напоминание необязательно</p></div>

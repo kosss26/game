@@ -37,7 +37,7 @@ export function HomeScreen() {
   const load = () => {
     const id = ++request.current;
     setFailed(false);
-    withTimeout(getHome(token), 15_000).then(result => {
+    withTimeout(getHome(token, new URLSearchParams(location.search).get("utm_source") || (window.Telegram?.WebApp?.initData ? "telegram" : "web")), 15_000).then(result => {
       if (id === request.current) setHome(result);
     }).catch(() => {
       if (id === request.current) setFailed(true);
@@ -56,24 +56,24 @@ export function HomeScreen() {
   // Тому, кто ещё ничего не начинал, сверху — бесплатная история: в неё можно войти без оплаты и ожидания
   const firstVisit = !!items?.length && items.every(item => item.status === "new" || item.status === "coming");
   const entryFree = firstVisit ? items?.find(item => item.isFree && item.status === "new") : undefined;
-  const featured = entryFree
-    || items?.find(item => item.isNew && item.id !== resume?.id)
-    || items?.find(item => item.status === "new" && item.id !== resume?.id)
-    || items?.find(item => item.id !== resume?.id) || null;
+  const featured = resume ? null : entryFree
+    || items?.find(item => item.isNew)
+    || items?.find(item => item.status === "new")
+    || items?.[0] || null;
   const filtering = filter !== "all" || !!genre;
   const genres = Array.from(new Set((items || []).map(item => catalogGenre(item.meta.genre)).filter(Boolean))) as string[];
   // Фильтры появляются, только когда есть что фильтровать: статус — после первой начатой истории, жанр — в большом каталоге.
   const showStatus = (items || []).some(item => item.status !== "new");
   const showGenre = (items?.length || 0) > 10 && genres.length > 1;
   const filtered = (items || []).filter(item => (filter === "all" || filter === "new" && item.status === "new" || filter === "active" && ["in_progress", "waiting"].includes(item.status) || filter === "finished" && item.status === "finished") && (!genre || catalogGenre(item.meta.genre) === genre));
-  const rest = filtering ? filtered : items?.filter(item => item.id !== featured?.id && item.id !== resume?.id) || [];
+  const rest = filtering ? filtered : items?.filter(item => item.id !== featured?.id) || [];
 
 
   return (
     <main className="library-shell library-home">
       <div className="library-content">
         <div className="library-greeting">
-          <h1>{greetingText}{user ? `, ${user.first_name}` : ""}</h1>
+          <span className="library-brand"><Icon name="moon" size={18} /> ПОЛНОЧЬ</span><h1>{greetingText}{user ? `, ${user.first_name}` : ""}</h1>
           <p>Кто-то уже набирает сообщение…</p>
         </div>
         {authError ? <ErrorState title="Не удалось войти" text="Проверьте соединение." action={retryAuth} />
@@ -109,7 +109,7 @@ export function HomeScreen() {
 function chapterStatus(item: CatalogItem) {
   if (item.status === "finished") return `Пройдено · концовки ${item.endingsFound} из ${item.endingsTotal}`;
   if (item.status === "coming") return "Скоро в приложении";
-  if (item.status === "waiting") return item.nextDay ? `Глава ${item.nextDay} · скоро` : "Продолжение скоро";
+  if (item.status === "waiting") return item.unlocksAt ? `Глава ${item.nextDay} · ${new Date(item.unlocksAt).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}` : "Продолжение скоро";
   return item.nextDay ? `Глава ${item.nextDay} из ${item.totalDays}` : chaptersLabel(item.totalDays);
 }
 
@@ -128,20 +128,20 @@ function ResumeCard({ item }: { item: CatalogItem }) {
 }
 
 function FeaturedCard({ item }: { item: CatalogItem }) {
-  const label = item.status === "new" ? "Начать историю" : item.status === "finished" ? "Открыть историю" : item.status === "coming" ? "Скоро" : item.status === "waiting" ? "К истории" : "Продолжить историю";
+  const label = item.status === "new" ? (item.isFree && item.title === "Тихий час" ? "Ответить Асе" : "Начать историю") : item.status === "finished" ? "Открыть историю" : item.status === "coming" ? "Скоро" : item.status === "waiting" ? "К истории" : "Продолжить историю";
   const genre = item.meta.genre?.split(" · ").pop();
-  return <Link href={`/story/${item.id}`} className="library-feature library-panel" aria-label={`${item.title} — ${label}`}>
+  return <div><Link href={item.status === "new" && item.nextDay ? `/play/${item.id}/${item.nextDay}` : `/story/${item.id}`} className="library-feature library-panel" aria-label={`${item.title} — ${label}`}>
     <CoverArt style={item.cover_style} priority className="library-feature-art" />
     <div className="library-feature-shade" />
     <div className="library-feature-badges">{item.isNew && <span className="library-new">Новинка</span>}{item.isFree && <span className="library-free">Бесплатно</span>}{item.meta.age_rating && <span className="library-age">{item.meta.age_rating}</span>}</div>
     <div className="library-feature-copy">
       <h3>{item.title}</h3>
-      {item.meta.tagline && <p className="library-feature-tagline">{item.meta.tagline}</p>}
+      {item.title === "Тихий час" && item.status === "new" ? <p className="library-feature-tagline">Ася · 03:12<br/>ты не спишь? пожалуйста ответь</p> : item.meta.tagline && <p className="library-feature-tagline">{item.meta.tagline}</p>}
       <p className="library-feature-meta">{chaptersLabel(item.totalDays)}{genre ? ` · ${genre.charAt(0).toUpperCase()}${genre.slice(1)}` : ""}{item.minutesPerDay ? ` · ≈${item.minutesPerDay}\u00a0мин/\u2060глава` : ""}</p>
       <span className="library-primary">{label}</span>
       {item.status === "waiting" && item.unlocksAt && <span className="library-feature-wait">Откроется через <Countdown until={item.unlocksAt} compact /></span>}
     </div>
-  </Link>;
+  </Link><Link href={`/story/${item.id}`} className="story-secondary mt-2">Подробнее об истории</Link></div>;
 }
 
 function StoryRow({ item }: { item: CatalogItem }) {

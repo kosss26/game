@@ -1,4 +1,4 @@
-import { getAnalytics, getRecentErrors } from "@/lib/actions/admin";
+import { getAnalytics, getRecentErrors, getProductAnalytics, getPaymentReview } from "@/lib/actions/admin";
 import {
   StudioHeading,
   StudioStat,
@@ -6,7 +6,8 @@ import {
 } from "@/components/admin/StudioUI";
 export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
-  const [a, errors] = await Promise.all([getAnalytics(), getRecentErrors()]);
+  const [a, errors, product, review] = await Promise.all([getAnalytics(), getRecentErrors(), getProductAnalytics(), getPaymentReview()]);
+  const stageLabels:Record<string,string>={open:"Открыли",story_view:"Открыли историю",chapter_start:"Начали главу",first_choice:"Сделали выбор",chapter_finish:"Завершили главу",story_finish:"Завершили историю",waiting:"Увидели ожидание",invoice:"Создали счёт",share:"Поделились"};
   return (
     <div className="studio-page">
       <StudioHeading
@@ -14,6 +15,21 @@ export default async function AnalyticsPage() {
         title="Что происходит в «Полночи»"
         description="Прохождения, покупки и главы, к которым возвращаются."
       />
+      <section className="studio-errors">
+        <h2>Продуктовые события (с момента обновления)</h2>
+        {!product ? <p>Журнал недоступен. Проверьте миграции базы.</p> : <>
+          <p>Уникальные читатели и события. Повторные прохождения не удаляют историю событий. Это охват этапов, не последовательная когорта.</p>
+          <div className="studio-stats">{Object.entries(stageLabels).map(([kind,label])=>{const row=product.stages.find(s=>s.kind===kind);return <StudioStat key={kind} label={label} value={row?.readers||0} hint={`Событий: ${row?.events||0}`}/>})}</div>
+          <h2>Возвраты (когорты за 30 дней, UTC)</h2>
+          <div className="studio-stats">{([1,3,7] as const).map(d=>{const n=product.retention[`n${d}`];const r=product.retention[`d${d}`];return <StudioStat key={d} label={`D${d}`} value={n?`${Math.round(r/n*100)}%`:"—"} hint={`${r} из ${n} зрелых читателей`}/>})}</div>
+          <h2>Источники первого открытия</h2>
+          <ul>{product.sources.map(s=><li key={s.source}><strong>{s.source}</strong> · {s.readers} читателей · {s.buyers} покупали</li>)}</ul>
+          <h2>Поступления по историям</h2>
+          <ul>{product.storyRevenue.map(s=><li key={s.title}><strong>{s.title}</strong> · {s.purchases} покупок · {s.stars} ⭐</li>)}</ul>
+          <h2>Платежи, требующие проверки: {product.paymentReview}</h2>
+          {product.paymentReview>0 && <><p>Сверьте журнал payment_receipts с Telegram Stars и обработайте /paysupport. Не просите игрока платить повторно.</p><details><summary>Последние обращения (только студия)</summary><ul>{review.map(r=><li key={r.charge_id}>{new Date(r.created_at).toLocaleString("ru-RU")} · {r.stars} {r.currency} · Telegram {r.telegram_id}<br/><code>{r.charge_id}</code></li>)}</ul></details></>}
+        </>}
+      </section>
       <div className="studio-stats">
         <StudioStat
           label="Игроков"

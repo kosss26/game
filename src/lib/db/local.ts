@@ -31,8 +31,10 @@ const DEFAULTS: Record<string, () => Row> = {
   scenes: () => ({ speaker: null, text: null, meta: {}, next_scene_id: null, tag: null }),
   choices: () => ({ goto_tag: null, goto_scene_id: null, set_flags: {}, condition: null, sort_index: 0 }),
   snapshots: () => ({ published_at: now() }),
-  progresses: () => ({ scene_id: null, flags: {}, history: [], state: {}, snapshot_version: null, completed: false, completed_at: null, notified_at: null }),
+  progresses: () => ({ scene_id: null, flags: {}, history: [], state: {}, snapshot_version: null, completed: false, completed_at: null, notified_at: null, notify_attempt_at: now() }),
   choice_events: () => ({}),
+  product_events: () => ({}),
+  ending_shares: () => ({}),
   purchases: () => ({ story_id: null, day_number: null, stars: 0, source: "stars", telegram_charge_id: null }),
   app_settings: () => ({ value: {}, updated_at: now() }),
   error_events: () => ({ detail: {}, count: 1, first_at: now(), last_at: now() }),
@@ -46,6 +48,7 @@ const UNIQUE: Record<string, string[][]> = {
   snapshots: [["day_id", "version"]],
   progresses: [["user_id", "story_id", "day_id"]],
   choice_events: [["user_id", "scene_id"]],
+  product_events: [["event_key"]],
   purchases: [["telegram_charge_id"]],
   app_settings: [["key"]],
   error_events: [["fingerprint"]],
@@ -53,7 +56,7 @@ const UNIQUE: Record<string, string[][]> = {
 
 /** Каскадное удаление: таблица → [дочерняя таблица, внешний ключ] */
 const CASCADE: Record<string, Array<[string, string]>> = {
-  users: [["admin_users", "user_id"], ["progresses", "user_id"], ["choice_events", "user_id"], ["purchases", "user_id"]],
+  users: [["admin_users", "user_id"], ["progresses", "user_id"], ["choice_events", "user_id"], ["purchases", "user_id"], ["product_events", "user_id"], ["ending_shares", "user_id"]],
   stories: [["days", "story_id"], ["progresses", "story_id"], ["choice_events", "story_id"], ["purchases", "story_id"]],
   days: [["scenes", "day_id"], ["snapshots", "day_id"], ["progresses", "day_id"], ["choice_events", "day_id"]],
   scenes: [["choices", "scene_id"]],
@@ -348,10 +351,38 @@ class Query implements PromiseLike<Result> {
 
 function rpc(name: string, args: Record<string, any>): Promise<Result> {
   const db = load();
+  if (name === "get_product_analytics") {
+    const kinds = [...new Set(db.product_events.map(e=>e.kind))];
+    const opens = db.product_events.filter(e=>e.kind==="open");
+    const first = new Map<string,Row>();
+    for (const e of [...opens].sort((a,b)=>a.created_at.localeCompare(b.created_at))) if (!first.has(e.user_id)) first.set(e.user_id,e);
+    const stages = kinds.map(kind=>{const rows=db.product_events.filter(e=>e.kind===kind);return {kind,readers:new Set(rows.map(e=>e.user_id)).size,events:rows.length}});
+    const sourceNames=[...new Set([...first.values()].map(e=>e.source))];
+    const sources=sourceNames.map(source=>{const rows=[...first.values()].filter(e=>e.source===source);return {source,readers:rows.length,buyers:rows.filter(e=>db.purchases.some(p=>p.user_id===e.user_id&&p.source==="stars")).length}});
+    const retention:Record<string,number>={};
+    const today=Date.parse(now().slice(0,10));
+    for(const n of [1,3,7]){const rows=[...first.values()].filter(e=>{const age=(today-Date.parse(e.created_at.slice(0,10)))/86400000;return age>=n&&age<=30});retention["n"+n]=rows.length;retention["d"+n]=rows.filter(e=>opens.some(o=>o.user_id===e.user_id&&Date.parse(o.created_at.slice(0,10))===Date.parse(e.created_at.slice(0,10))+n*86400000)).length;}
+    return Promise.resolve({data:{stages,sources,retention,storyRevenue:db.stories.map(s=>{const rows=db.purchases.filter(p=>p.story_id===s.id&&p.source==="stars");return {title:s.title,purchases:rows.length,stars:rows.reduce((v,p)=>v+p.stars,0)}}),paymentReview:0},error:null});
+  }
   if (name === "get_choice_stats") {
     const counts = new Map<string, number>();
     for (const e of db.choice_events) if (e.scene_id === args.p_scene_id) counts.set(e.choice_id, (counts.get(e.choice_id) || 0) + 1);
     return Promise.resolve({ data: [...counts].map(([choice_id, count]) => ({ choice_id, count })), error: null });
+  }
+  if (name === "claim_chapter_notice") {
+    const row=db.progresses.find(p=>p.id===args.p_progress_id&&p.completed&&!p.notified_at&&(!p.notify_attempt_at||Date.parse(p.notify_attempt_at)<=Date.now()));
+    if(!row)return Promise.resolve({data:false,error:null});
+    row.notify_attempt_at=new Date(Date.now()+300000).toISOString();persist();return Promise.resolve({data:true,error:null});
+  }
+  if (name === "redeem_credit_atomic") {
+    const u = db.users.find(x => x.id === args.p_user_id);
+    const day = db.days.find(x => x.story_id === args.p_story_id && x.day_number === args.p_day_number && x.status === "published");
+    const already = db.purchases.some(x => x.user_id === args.p_user_id && x.story_id === args.p_story_id && (x.product === "season_pass" || x.day_number === args.p_day_number));
+    if (!u || !day || already || !u.skip_credits || db.progresses.some(x => x.user_id === u.id && x.day_id === day.id)) return Promise.resolve({ data: false, error: null });
+    u.skip_credits -= 1;
+    db.purchases.push({id: crypto.randomUUID(), user_id: u.id, story_id: args.p_story_id, product: "skip_day", day_number: args.p_day_number, stars: 0, source: "credit", telegram_charge_id: null, created_at: now()});
+    persist();
+    return Promise.resolve({ data: true, error: null });
   }
   if (name === "consume_skip_credit") {
     const u = db.users.find(x => x.id === args.p_user_id);

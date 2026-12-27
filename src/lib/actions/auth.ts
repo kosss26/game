@@ -1,5 +1,6 @@
 "use server";
 
+import { writeEvent, normalizedSource } from "@/lib/game/product-events";
 import {
   signInWithInitData,
   signInWithToken,
@@ -12,18 +13,12 @@ import {
 /**
  * Вход игрока. Приоритет: Telegram initData → сохранённый токен → новый гость.
  */
-export async function signIn(input: { initData?: string | null; token?: string | null }): Promise<SignInResult | null> {
+export async function signIn(input: { initData?: string | null; token?: string | null; source?: string }): Promise<SignInResult | null> {
   try {
-    if (input.initData) {
-      const res = await signInWithInitData(input.initData);
-      if (res) return res;
-    }
-    if (input.token) {
-      const res = await signInWithToken(input.token);
-      if (res) return res;
-    }
-    if (!input.initData) return await signInGuest();
-    return null;
+    const result = input.initData ? await signInWithInitData(input.initData)
+      : (input.token ? await signInWithToken(input.token) : null) || await signInGuest();
+    if (result) await writeEvent(result.user.id,"open",new Date().toISOString().slice(0,10),null,null,normalizedSource(input.source)).catch(()=>undefined);
+    return result;
   } catch (e) {
     console.error("signIn failed", e);
     return null;

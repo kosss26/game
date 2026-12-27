@@ -40,6 +40,7 @@ export const config = {
     .filter(n => Number.isFinite(n)),
   allowWebGuests: process.env.ALLOW_WEB_GUESTS === "true" || process.env.NODE_ENV !== "production",
   isProduction: process.env.NODE_ENV === "production",
+  get paymentsEnabled() { return process.env.PAYMENTS_ENABLED !== "false" && dbKind() !== "local" && !!this.botToken; },
   prices: {
     skipDay: parseInt(process.env.PRICE_SKIP_DAY_STARS || "15", 10),
     seasonPass: parseInt(process.env.PRICE_SEASON_PASS_STARS || "99", 10),

@@ -94,6 +94,8 @@ export interface StoryMeta {
   chats?: Record<string, ChatConfig>;
   /** Улики для блокнота */
   clues?: Record<string, Clue>;
+  /** Авторские воспоминания о решениях, доступны только при реально выставленном флаге. */
+  recap_decisions?: Array<{ chapter:number; flag:string; text:string }>;
   /** Шкалы (тревога, доверие и т.п.) */
   meters?: Record<string, Meter>;
 }
@@ -295,6 +297,8 @@ export interface User {
   bot_blocked?: boolean;
   meta?: {
     endings?: Record<string, string[]>;
+    notifications_enabled?: boolean;
+    notification_offset?: number;
     /** Бесплатный доступ ко всем историям, выданный в студии */
     free_access?: boolean;
     free_access_at?: string;

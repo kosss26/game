@@ -613,3 +613,10 @@ a {
 .return-actions { position:fixed; bottom:0; left:0; right:0; max-width:480px; margin:0 auto; padding:16px 20px calc(12px + var(--tg-content-safe-bottom,0px)); background:#0b0c13f8; border-top:1px solid #ffffff0b; z-index:10; }
 .journal-open { gap:5px; padding:0 10px; }
 .journal-open > span { font-size:12px; }
+
+/* Audit refinement: compact identity and the reader's current story first. */
+.library-brand {display:inline-flex;align-items:center;gap:7px;color:#c5aafb;font-size:12px;letter-spacing:.18em;font-weight:700;margin-bottom:8px}
+.library-resume-copy h2 {white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+.library-resume {min-height:110px}
+.play-chat > header {border-top:2px solid color-mix(in srgb,var(--story-glow,#8b69c8) 44%,transparent)}
+.chat-meter-toggle {display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:5px 8px;color:#b9a7d6;font-size:12px}

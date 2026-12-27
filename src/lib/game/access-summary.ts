@@ -27,5 +27,6 @@ export function accessSummary(v: AccessSummaryInput): string | null {
   const span = min === max ? `${max} ${hours(max)}` : `${min}–${max} ${hours(max)}`;
   const base = `Каждая следующая глава открывается через ${span} после предыдущей.`;
   if (!v.paymentsEnabled) return base;
+  if (!v.prices.seasonPass) return `${base} Можно не ждать: глава — ${v.prices.skipDay} ⭐.`;
   return `${base} Можно не ждать: глава — ${v.prices.skipDay} ⭐, вся история — ${v.prices.seasonPass} ⭐.`;
 }

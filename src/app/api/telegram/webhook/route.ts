@@ -4,7 +4,7 @@ import { config } from "@/lib/config";
 import { isGlobalFree } from "@/lib/settings";
 import { db } from "@/lib/supabase/server";
 import { callBot, escapeHtml, sendMessage, webAppButton } from "@/lib/telegram/bot";
-import { decodePayload, grantPurchase } from "@/lib/game/purchases";
+import { approvePaymentOrder, acceptPayment } from "@/lib/game/purchases";
 
 import { welcomeMessage, HELP_MESSAGE } from "@/lib/telegram/messages";
 import { promptSupport, deliverSupport, answerSupport, supportReplyKind, type SupportReply } from "@/lib/telegram/support";
@@ -84,6 +84,8 @@ async function handleCommand(chatId: number, from: TgUser | undefined, text: str
   if (command === "/start") {
     if (from) await ensureUser(from, args[0]);
     if (args[0] === "support" || args[0] === "paysupport") { await promptSupport(chatId, args[0] === "paysupport"); return; }
+    const deep = args[0]?.match(/^(story|compare)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if(deep){await sendMessage(chatId,deep[1]==="compare"?"Сравните решения без сюжетных спойлеров.":"Вас пригласили в историю «Полночи».",{reply_markup:webAppButton("Открыть",`/${deep[1]}/${deep[2]}`)});return;}
     await sendMessage(chatId, welcomeMessage(from?.first_name || "друг"), { reply_markup: webAppButton("Открыть истории") });
     return;
   }
@@ -120,13 +122,7 @@ export async function POST(req: Request) {
     // 1. Подтверждение перед оплатой (обязательно ответить в течение 10 секунд)
     if (update.pre_checkout_query) {
       const q = update.pre_checkout_query;
-      const payload = decodePayload(q.invoice_payload);
-      let ok = !!payload && q.currency === "XTR";
-      if (ok && payload) {
-        const supabase = await db();
-        const { data: u } = await supabase.from("users").select("telegram_id").eq("id", payload.userId).maybeSingle();
-        ok = !!u && Number(u.telegram_id) === q.from.id;
-      }
+      const ok = config.paymentsEnabled && !await isGlobalFree() && await approvePaymentOrder(q.invoice_payload, q.from.id, q.currency, q.total_amount).catch(() => false);
       await callBot("answerPreCheckoutQuery", ok ? { pre_checkout_query_id: q.id, ok: true } : { pre_checkout_query_id: q.id, ok: false, error_message: "Покупка недоступна. Откройте приложение заново." });
       return NextResponse.json({ ok: true });
     }
@@ -134,16 +130,13 @@ export async function POST(req: Request) {
     // 2. Успешная оплата
     const paid = update.message?.successful_payment;
     if (paid) {
-      const payload = decodePayload(paid.invoice_payload);
-      if (payload) {
-        await grantPurchase(payload, { stars: paid.total_amount, chargeId: paid.telegram_payment_charge_id, source: "stars" });
-        await sendMessage(
-          update.message!.chat.id,
-          payload.product === "season_pass"
-            ? "Сезонный пропуск активирован. Новые главы этой истории будут открываться после предыдущих без ожидания."
-            : `Глава ${payload.dayNumber} открыта. Можно продолжить историю.`,
-          { reply_markup: webAppButton("Продолжить", `/story/${payload.storyId}`) }
-        ).catch(() => undefined);
+      const payer = update.message?.from?.id;
+      if (!payer || !paid.telegram_payment_charge_id) return NextResponse.json({ ok: false }, { status: 400 });
+      const result = await acceptPayment(paid.invoice_payload, paid.telegram_payment_charge_id, payer, paid.currency, paid.total_amount);
+      if (result === "granted") {
+        await sendMessage(payer, "Оплата подтверждена, доступ открыт.", { reply_markup: webAppButton("Продолжить") }).catch(() => undefined);
+      } else if (result === "review") {
+        await sendMessage(payer, "Платёж получен, но требуется проверка. Не оплачивайте повторно. Напишите /paysupport, чтобы восстановить доступ.").catch(() => undefined);
       }
       return NextResponse.json({ ok: true });
     }
@@ -168,6 +161,7 @@ export async function POST(req: Request) {
     }
   } catch (e) {
     console.error("webhook error", e);
+    if (update.message?.successful_payment) return NextResponse.json({ ok: false }, { status: 503 });
   }
   // Всегда 200, чтобы Telegram не повторял апдейт бесконечно
   return NextResponse.json({ ok: true });

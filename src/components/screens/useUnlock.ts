@@ -55,7 +55,7 @@ export function useUnlock(storyId: string, onDone: () => void) {
             haptic("success");
             onDone();
           } else if (status === "paid") {
-            setError("Оплата прошла, доступ появится через минуту. Обновите страницу.");
+            setError("Оплата получена, доступ ещё подтверждается. Не оплачивайте повторно. Обновите страницу или обратитесь в /paysupport.");
           }
         } else if (status === "failed") {
           setError("Оплата не прошла");
