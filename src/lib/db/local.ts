@@ -371,7 +371,7 @@ function rpc(name: string, args: Record<string, any>): Promise<Result> {
     const sources=sourceNames.map(source=>{const rows=[...first.values()].filter(e=>e.source===source);return {source,readers:rows.length,buyers:rows.filter(e=>db.purchases.some(p=>p.user_id===e.user_id&&p.source==="stars")).length}});
     const retention:Record<string,number>={};
     const today=Date.parse(now().slice(0,10));
-    for(const n of [1,3,7]){const rows=[...first.values()].filter(e=>{const age=(today-Date.parse(e.created_at.slice(0,10)))/86400000;return age>=n&&age<=30});retention["n"+n]=rows.length;retention["d"+n]=rows.filter(e=>opens.some(o=>o.user_id===e.user_id&&Date.parse(o.created_at.slice(0,10))===Date.parse(e.created_at.slice(0,10))+n*86400000)).length;}
+    for(const n of [1,3,7]){const rows=[...first.values()].filter(e=>{const age=(today-Date.parse(e.created_at.slice(0,10)))/86400000;return age>n&&age<=30});retention["n"+n]=rows.length;retention["d"+n]=rows.filter(e=>opens.some(o=>o.user_id===e.user_id&&Date.parse(o.created_at.slice(0,10))===Date.parse(e.created_at.slice(0,10))+n*86400000)).length;}
     return Promise.resolve({data:{stages,sources,retention,storyRevenue:db.stories.map(s=>{const rows=db.purchases.filter(p=>p.story_id===s.id&&p.source==="stars");return {title:s.title,purchases:rows.length,stars:rows.reduce((v,p)=>v+p.stars,0)}}),paymentReview:0},error:null});
   }
   if (name === "get_choice_stats") {

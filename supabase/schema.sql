@@ -415,9 +415,9 @@ SELECT jsonb_build_object(
  'sources',coalesce((SELECT jsonb_agg(sources) FROM sources),'[]'::jsonb),
  'storyRevenue',coalesce((SELECT jsonb_agg(story_revenue) FROM story_revenue),'[]'::jsonb),
  'retention', (SELECT jsonb_build_object(
- 'd1',count(*) FILTER(WHERE r1 AND d<=(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-1),
- 'd3',count(*) FILTER(WHERE r3 AND d<=(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-3),
- 'd7',count(*) FILTER(WHERE r7 AND d<=(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
+ 'd1',count(*) FILTER(WHERE r1 AND d<(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-1),
+ 'd3',count(*) FILTER(WHERE r3 AND d<(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-3),
+ 'd7',count(*) FILTER(WHERE r7 AND d<(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
  'paymentReview',(SELECT count(*) FROM payment_receipts WHERE status='review')
 );
 $$ LANGUAGE sql STABLE SET search_path=public;
@@ -850,9 +850,9 @@ SELECT jsonb_build_object(
  'sources',coalesce((SELECT jsonb_agg(sources) FROM sources),'[]'::jsonb),
  'storyRevenue',coalesce((SELECT jsonb_agg(story_revenue) FROM story_revenue),'[]'::jsonb),
  'retention', (SELECT jsonb_build_object(
- 'd1',count(*) FILTER(WHERE r1 AND d<=(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-1),
- 'd3',count(*) FILTER(WHERE r3 AND d<=(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-3),
- 'd7',count(*) FILTER(WHERE r7 AND d<=(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
+ 'd1',count(*) FILTER(WHERE r1 AND d<(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-1),
+ 'd3',count(*) FILTER(WHERE r3 AND d<(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-3),
+ 'd7',count(*) FILTER(WHERE r7 AND d<(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
  'paymentReview',(SELECT count(*) FROM payment_receipts WHERE status='review')
 );
 $$ LANGUAGE sql STABLE SET search_path=public;
