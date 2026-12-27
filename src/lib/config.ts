@@ -43,7 +43,8 @@ export const config = {
   get paymentsEnabled() { return process.env.PAYMENTS_ENABLED !== "false" && dbKind() !== "local" && !!this.botToken; },
   prices: {
     skipDay: parseInt(process.env.PRICE_SKIP_DAY_STARS || "15", 10),
-    seasonPass: parseInt(process.env.PRICE_SEASON_PASS_STARS || "99", 10),
+    seasonPass: parseInt(process.env.PRICE_SEASON_PASS_STARS || "69", 10),
+    archivePass: parseInt(process.env.PRICE_ARCHIVE_PASS_STARS || "199", 10),
   },
   referralBonus: parseInt(process.env.REFERRAL_BONUS_SKIPS || "1", 10),
   /**

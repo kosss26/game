@@ -60,7 +60,7 @@ def prepare(state,origin):
           "TELEGRAM_WEBHOOK_SECRET":secrets.token_hex(32),"PAYMENTS_ENABLED":"false","TELEGRAM_BOT_TOKEN":"",
           "ROBO_ENABLED":"false","ROBO_MODE":"test","ROBO_HASH":"sha256","ROBO_MERCHANT_LOGIN":"",
           "ROBO_TEST_PASSWORD1":"","ROBO_TEST_PASSWORD2":"","ROBO_PASSWORD1":"","ROBO_PASSWORD2":"",
-          "ROBO_SKIP_KOPECKS":"100","ROBO_PASS_CAP_KOPECKS":"500","ROBO_RECEIPT_SNO":"","ROBO_RECEIPT_TAX":"","ROBO_RECEIPT_OBJECT":"",
+          "ROBO_SKIP_KOPECKS":"100","ROBO_PASS_CAP_KOPECKS":"500","ROBO_ARCHIVE_KOPECKS":"1500","ROBO_RECEIPT_SNO":"","ROBO_RECEIPT_TAX":"","ROBO_RECEIPT_OBJECT":"",
           "SMTP_HOST":"mailpit","SMTP_PORT":"587","SMTP_USER":"stage","SMTP_PASSWORD":smtp_pass,
           "SMTP_FROM":"polnoch-stage@example.invalid","VAPID_PUBLIC_KEY":public,"VAPID_PRIVATE_KEY":private,
           "VAPID_SUBJECT":origin if origin.startswith("https://") else "mailto:polnoch-stage@example.invalid",

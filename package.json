@@ -19,7 +19,8 @@
     "test:account-db": "node scripts/account-db-test.mjs",
     "test:web-pay-db": "node scripts/web-payment-db-test.mjs",
     "test:guest-push-db": "node scripts/guest-push-db-test.mjs",
-    "test:retention-db": "node scripts/retention-db-test.mjs"
+    "test:retention-db": "node scripts/retention-db-test.mjs",
+    "test:catalog-db": "node scripts/catalog-monetization-db-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0",

@@ -301,7 +301,7 @@ export async function getAnalytics(): Promise<{
     supabase.from("users").select("*", { count: "exact", head: true }).eq("is_guest", true),
     supabase.from("progresses").select("*", { count: "exact", head: true }),
     supabase.from("progresses").select("*", { count: "exact", head: true }).eq("completed", true),
-    supabase.from("purchases").select("stars, source,rubles_kopecks"),
+    supabase.from("purchases").select("id,stars,source,rubles_kopecks,archive_order_ref"),
     supabase.from("stories").select("id, title").order("sort_order", { ascending: true }),
   ]);
 
@@ -320,15 +320,15 @@ export async function getAnalytics(): Promise<{
     funnels.push({ storyId: s.id, title: s.title, days: out });
   }
 
-  const paid = ((purchases || []) as Array<{ stars: number; source: string }>).filter(p => p.source === "stars");
-  const webPaid=((purchases||[]) as Array<{source:string;rubles_kopecks:number}>).filter(p=>p.source==="robokassa");
+  const paid = ((purchases || []) as Array<{ id:string; stars: number; source: string;archive_order_ref?:string }>).filter(p => p.source === "stars");
+  const webPaid=((purchases||[]) as Array<{id:string;source:string;rubles_kopecks:number;archive_order_ref?:string}>).filter(p=>p.source==="robokassa");
   return {
-    rublesKopecks:webPaid.reduce((a,p)=>a+(p.rubles_kopecks||0),0),webPurchases:webPaid.length,
+    rublesKopecks:webPaid.reduce((a,p)=>a+(p.rubles_kopecks||0),0),webPurchases:new Set(webPaid.map(p=>p.archive_order_ref||p.id)).size,
     users: users || 0,
     guests: guests || 0,
     started: started || 0,
     completed: completed || 0,
-    purchases: paid.length,
+    purchases: new Set(paid.map(p=>p.archive_order_ref||p.id)).size,
     stars: paid.reduce((a, p) => a + (p.stars || 0), 0),
     funnels,
   };

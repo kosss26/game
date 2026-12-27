@@ -18,7 +18,7 @@ export function webPaymentMode():Mode|null {
  if(!s.login||!s.p1||!s.p2||!hashAlgorithm()||!process.env.ROBO_RECEIPT_TAX||!receiptSno()||!process.env.ROBO_RECEIPT_OBJECT)return null;
  const price=webBasePrices();return price.skip>0&&price.cap>0?mode:null;
 }
-export function webBasePrices(){const skip=Number(process.env.ROBO_SKIP_KOPECKS||0),cap=Number(process.env.ROBO_PASS_CAP_KOPECKS||0);return {skip:Number.isSafeInteger(skip)&&skip>0&&skip<=10000000?skip:0,cap:Number.isSafeInteger(cap)&&cap>0&&cap<=10000000?cap:0};}
+export function webBasePrices(){const skip=Number(process.env.ROBO_SKIP_KOPECKS||0),cap=Number(process.env.ROBO_PASS_CAP_KOPECKS||0);const archive=Number(process.env.ROBO_ARCHIVE_KOPECKS|| (process.env.ROBO_MODE==="test"?0:39900));return {skip:Number.isSafeInteger(skip)&&skip>0&&skip<=10000000?skip:0,cap:Number.isSafeInteger(cap)&&cap>0&&cap<=10000000?cap:0,archive:Number.isSafeInteger(archive)&&archive>0&&archive<=10000000?archive:0};}
 export function minorToAmount(n:number){return (n/100).toFixed(2);}
 export function amountToMinor(raw:string):number|null{
  if(!/^\d{1,8}(?:\.\d{1,8})?$/.test(raw))return null;
@@ -46,7 +46,7 @@ export function checkoutUrl(id:number,amount:number,mode:Mode,description:string
 export async function createRobokassaOrder(p:InvoicePayload,amount:number,email:string,description:string):Promise<{url:string;id:number}>{
  const mode=webPaymentMode();if(!mode||!Number.isSafeInteger(amount)||amount<=0)throw Error("Payment unavailable");
  const client=await db();
- const {data,error}=await client.rpc("reserve_web_payment",{p_user_id:p.userId,p_story_id:p.storyId,p_product:p.product,p_day_number:p.dayNumber,p_amount:amount,p_mode:mode});
+ const {data,error}=p.archiveStoryIds?.length ? await client.rpc("reserve_web_archive",{p_user_id:p.userId,p_story_ids:p.archiveStoryIds,p_amount:amount,p_mode:mode}) : await client.rpc("reserve_web_payment",{p_user_id:p.userId,p_story_id:p.storyId,p_product:p.product,p_day_number:p.dayNumber,p_amount:amount,p_mode:mode});
  if(error||!Number.isSafeInteger(data)||data<=0)throw Error("Order unavailable");
  return {id:data,url:checkoutUrl(data,amount,mode,description,email)};
 }

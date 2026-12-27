@@ -95,8 +95,8 @@ class Query implements PromiseLike<Result> {
     ident(table);
   }
 
-  private p(v: unknown): string {
-    this.params.push(toParam(v));
+  private p(v: unknown, pgArray = false): string {
+    this.params.push(pgArray ? v : toParam(v));
     return `$${this.params.length}`;
   }
 
@@ -234,7 +234,7 @@ class Query implements PromiseLike<Result> {
         const cols = [...new Set(this.rows.flatMap(r => Object.keys(r)))];
         if (cols.length === 0) throw new Error("Пустая вставка");
         const values = this.rows
-          .map(r => `(${cols.map(c => (c in r ? this.p(r[c]) : "DEFAULT")).join(", ")})`)
+          .map(r => `(${cols.map(c => (c in r ? this.p(r[c], c === "archive_story_ids") : "DEFAULT")).join(", ")})`)
           .join(", ");
         let sql = `INSERT INTO ${t} (${cols.map(ident).join(", ")}) VALUES ${values}`;
         if (this.mode === "upsert") {
@@ -251,7 +251,7 @@ class Query implements PromiseLike<Result> {
       case "update": {
         const keys = Object.keys(this.patch).filter(k => this.patch[k] !== undefined);
         if (keys.length === 0) throw new Error("Пустое обновление");
-        const set = keys.map(k => `${ident(k)} = ${this.p(this.patch[k])}`).join(", ");
+        const set = keys.map(k => `${ident(k)} = ${this.p(this.patch[k], k === "archive_story_ids")}`).join(", ");
         return `UPDATE ${t} SET ${set}${this.whereSql()}${this.returning ? " RETURNING *" : ""}`;
       }
       case "delete":
@@ -292,7 +292,7 @@ async function rpc(name: string, args: Record<string, unknown> = {}): Promise<Re
   try {
     ident(name);
     const keys = Object.keys(args);
-    const params = keys.map(k => toParam(args[k]));
+    const params = keys.map(k => name === "reserve_web_archive" && k === "p_story_ids" ? args[k] : toParam(args[k]));
     const call = `${ident(name)}(${keys.map((k, i) => `${ident(k)} => $${i + 1}`).join(", ")})`;
     if (SET_RETURNING.has(name)) {
       const res = await getPool().query(`SELECT * FROM ${call}`, params);

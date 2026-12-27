@@ -322,6 +322,7 @@ export interface Purchase {
   stars: number;
   source: "stars" | "credit" | "gift" | "robokassa" | "robokassa_test";
   rubles_kopecks?: number;
+  archive_order_ref?: string | null;
   telegram_charge_id: string | null;
   created_at: string;
 }

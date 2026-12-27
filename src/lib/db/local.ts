@@ -404,6 +404,18 @@ function rpc(name: string, args: Record<string, any>): Promise<Result> {
     if(!row)return Promise.resolve({data:false,error:null});
     row.notify_attempt_at=new Date(Date.now()+300000).toISOString();persist();return Promise.resolve({data:true,error:null});
   }
+  if (name === "reset_reader_progress") {
+    const user=db.users.find(u=>u.id===args.p_user_id);if(!user)return Promise.resolve({data:false,error:null});
+    const days=db.days.filter(d=>d.story_id===args.p_story_id&&d.status==="published");
+    const progress=db.progresses.filter(p=>p.user_id===user.id&&p.story_id===args.p_story_id);
+    if(args.p_day_id){const latest=Math.max(0,...progress.map(p=>days.find(d=>d.id===p.day_id)?.day_number||0));if(!days.some(d=>d.id===args.p_day_id&&d.day_number===latest))return Promise.resolve({data:false,error:null});}
+    for(const d of days){if(d.day_number<=1)continue;
+      const prev=progress.find(p=>p.completed&&days.some(x=>x.id===p.day_id&&x.day_number===d.day_number-1));
+      const opened=progress.some(p=>p.day_id===d.id)||(prev?.completed_at&&Date.parse(prev.completed_at)+Number(d.meta?.wait_hours??args.p_wait_hours)*3600000<=Date.now()&&(!d.unlock_at||Date.parse(d.unlock_at)<=Date.now()));
+      if(opened&&!db.purchases.some(p=>p.user_id===user.id&&p.story_id===d.story_id&&(p.product==="season_pass"||p.day_number===d.day_number)))db.purchases.push({id:crypto.randomUUID(),user_id:user.id,story_id:d.story_id,product:"skip_day",day_number:d.day_number,stars:0,source:"gift",telegram_charge_id:null,created_at:now()});
+    }
+    db.progresses=db.progresses.filter(p=>!(p.user_id===user.id&&p.story_id===args.p_story_id&&(!args.p_day_id||p.day_id===args.p_day_id)));persist();return Promise.resolve({data:true,error:null});
+  }
   if (name === "redeem_credit_atomic") {
     const u = db.users.find(x => x.id === args.p_user_id);
     const day = db.days.find(x => x.story_id === args.p_story_id && x.day_number === args.p_day_number && x.status === "published");

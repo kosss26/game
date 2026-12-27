@@ -142,8 +142,10 @@ export function DayComplete(p: Props) {
                 error={unlock.error}
                 onPlay={() => p.onPlay(next.dayNumber)}
                 onCredit={() => unlock.spendCredit(next.dayNumber)}
-                onBuy={() => unlock.buy("skip_day", next.dayNumber)}
-                onPass={() => unlock.buy("season_pass")}
+                onBuy={() => unlock.buy("skip_day", next.dayNumber,view.prices.skipDay)}
+                onPass={() => unlock.buy("season_pass",undefined,view.prices.seasonPass)}
+                onArchive={() => unlock.buy("archive_pass",undefined,view.archiveQuote?.price,view.archiveQuote?.stories.map(s=>s.id))}
+                onWait={p.onStory}
                 onReady={refresh}
                 onNotify={async()=>{await setChapterNotifications(token,true,new Date().getTimezoneOffset());refresh()}}
               />
@@ -281,6 +283,8 @@ function NextDay({
   onCredit,
   onBuy,
   onPass,
+  onArchive,
+  onWait,
   onReady,
   onNotify,
 }: {
@@ -293,6 +297,8 @@ function NextDay({
   onCredit: () => void;
   onBuy: () => void;
   onPass: () => void;
+  onArchive: () => void;
+  onWait: () => void;
   onReady: () => void;
   onNotify: () => void;
 }) {
@@ -332,10 +338,12 @@ function NextDay({
             ) : null}
             {view.paymentsEnabled && !view.hasPass && view.prices.seasonPass > 0 && (
               <button className="btn-secondary w-full" disabled={busy} onClick={onPass}>
-                Вся история без ожидания · {formatPrice(view.prices.seasonPass,view.currency)}
+                Вся оставшаяся история · {formatPrice(view.prices.seasonPass,view.currency)}
               </button>
             )}
+            <button type="button" className="btn-secondary w-full" onClick={onWait}>Дождаться бесплатно</button>
           </div>
+          {view.paymentsEnabled && !!view.archiveQuote?.price && view.archiveQuote.stories.some(s=>s.id===view.story.id)&&<details className="mt-3 rounded-xl p-3 bg-white/[0.04]"><summary className="text-sm font-medium cursor-pointer">Все истории без ожидания · {formatPrice(view.archiveQuote.price,view.currency)}</summary><p className="mt-2 text-sm text-muted">{view.archiveQuote.stories.map(s=>s.title).join(" · ")}. Разовая покупка. Экономия {formatPrice(view.archiveQuote.separate-view.archiveQuote.price,view.currency)}.</p><button className="btn-secondary mt-2 w-full" disabled={busy} onClick={onArchive}>Открыть архив · {formatPrice(view.archiveQuote.price,view.currency)}</button></details>}
           {view.currency==="RUB"&&<Link className="btn-secondary mt-3 w-full" href="/profile">Настроить напоминания</Link>}
           {view.currency==="XTR"&&!view.isGuest && <button className="btn-secondary mt-3 w-full" disabled={view.notificationsEnabled || busy} onClick={onNotify}>{view.notificationsEnabled ? "Напоминания включены" : "Напомнить мне"}</button>}
         </>

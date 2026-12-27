@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import { createInvoice, createWebInvoice, getStoryView, redeemSkipCredit } from "@/lib/actions/player";
+import type { InvoiceProduct } from "@/lib/game/season-price";
 import { useApp } from "@/lib/telegram/TelegramProvider";
 
 /** Пропуск ожидания: бесплатный пропуск или оплата Stars, с ожиданием подтверждения webhook */
@@ -37,12 +38,12 @@ export function useUnlock(storyId: string, onDone: () => void) {
   );
 
   const buy = useCallback(
-    async (product: "skip_day" | "season_pass", dayNumber?: number) => {
+    async (product: InvoiceProduct, dayNumber?: number, expectedPrice?:number, expectedStories?:string[]) => {
       setBusy(true);
       setError(null);
       try {
-        if(!isTelegram){const web=await createWebInvoice(token,{product,storyId,dayNumber});if(!web.ok){setError(web.error);return;}location.assign(web.url);return;}
-        const inv = await createInvoice(token, { product, storyId, dayNumber });
+        if(!isTelegram){const web=await createWebInvoice(token,{product,storyId,dayNumber,expectedPrice,expectedStories});if(!web.ok){setError(web.error);return;}location.assign(web.url);return;}
+        const inv = await createInvoice(token, { product, storyId, dayNumber,expectedPrice,expectedStories });
         if (!inv.ok) {
           setError(inv.error);
           return;
@@ -50,7 +51,7 @@ export function useUnlock(storyId: string, onDone: () => void) {
         const status = await openInvoice(inv.link);
         if (status === "paid" || status === "pending") {
           const ok = await waitForAccess(v =>
-            !!v && (product === "season_pass" ? v.hasPass : v.days.some(d => d.dayNumber === dayNumber && d.status !== "waiting"))
+            !!v && (product !== "skip_day" ? v.hasPass : v.days.some(d => d.dayNumber === dayNumber && d.status !== "waiting"))
           );
           if (ok) {
             haptic("success");

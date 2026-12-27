@@ -12,7 +12,8 @@ import { isGlobalFree } from "@/lib/settings";
 import { computeAccess, canPlay, hasSeasonPass, type DayAccess } from "@/lib/game/access";
 import { createPaymentOrder, isUuid } from "@/lib/game/purchases";
 import { webPaymentMode,webBasePrices,createRobokassaOrder } from "@/lib/game/robokassa";
-import { seasonQuote } from "@/lib/game/season-price";
+import { seasonQuote, type InvoiceProduct } from "@/lib/game/season-price";
+import { getArchiveQuote } from "@/lib/game/archive-price";
 import { createStarsInvoiceLink } from "@/lib/telegram/bot";
 import type {
   Character,
@@ -97,6 +98,7 @@ export interface StoryView {
   currency?:"RUB"|"XTR";
   webPaymentAvailable?:boolean;
   seasonQuote?: { count: number; separate: number; price: number };
+  archiveQuote?: Awaited<ReturnType<typeof getArchiveQuote>>;
   /** Бесплатный режим: все главы открыты */
   freeAccess: boolean;
   /** Сама история бесплатна для всех */
@@ -340,6 +342,8 @@ export async function getStoryView(token: string | null, storyId: string): Promi
   const cap=currency==="XTR"?config.prices.seasonPass:webPrices.cap;
   const identity=webMode&&user&&!user.is_guest?await supabase.from("auth_identities").select("subject").eq("provider","email").eq("user_id",user.id).maybeSingle():null;
   const endings = (user?.meta?.endings?.[storyId] || []) as string[];
+  const paymentsEnabled = !ctx.free && !!user && !user.is_guest && (currency==="XTR" ? config.paymentsEnabled&&Number(user.telegram_id)>0 : !!webMode&&!!identity?.data?.subject);
+  const archive = paymentsEnabled && ctx.access.some(d=>d.status==="completed") ? await getArchiveQuote(user!.id,currency).catch(()=>undefined) : undefined;
 
   return {
     story: { id: story.id, title: story.title, description: story.description, cover_style: story.cover_style, meta: storyMeta(story) },
@@ -347,10 +351,11 @@ export async function getStoryView(token: string | null, storyId: string): Promi
     upcomingDays: ctx.allDays.filter(d => d.status !== "published").length,
     credits: user?.skip_credits ?? 0,
     hasPass: hasSeasonPass(ctx.purchases),
-    prices: { skipDay: skipPrice, seasonPass: seasonQuote(ctx.access,skipPrice,cap).price },
-    seasonQuote: seasonQuote(ctx.access,skipPrice,cap),
+    prices: { skipDay: skipPrice, seasonPass: seasonQuote(ctx.access,skipPrice,cap,currency).price },
+    seasonQuote: seasonQuote(ctx.access,skipPrice,cap,currency),
+    archiveQuote:archive,
     currency,webPaymentAvailable:!!webMode&&!ctx.free,
-    paymentsEnabled: !ctx.free && !!user && !user.is_guest && (currency==="XTR" ? config.paymentsEnabled&&Number(user.telegram_id)>0 : !!webMode&&!!identity?.data?.subject),
+    paymentsEnabled,
     freeAccess: ctx.free,
     storyFree: ctx.storyFree,
     notificationsEnabled: user?.meta?.notifications_enabled === true,
@@ -633,8 +638,8 @@ export async function restartStory(token: string | null, storyId: string): Promi
   const user = await resolveUser(token);
   if (!user) return { ok: false };
   const supabase = await db();
-  const { error } = await supabase.from("progresses").delete().eq("user_id", user.id).eq("story_id", storyId);
-  return { ok: !error };
+  const { data,error } = await supabase.rpc("reset_reader_progress",{p_user_id:user.id,p_story_id:storyId,p_day_id:null,p_wait_hours:config.defaultWaitHours});
+  return { ok: !error && data===true };
 }
 
 /** Перечитать день: сбросить прогресс только этого дня (флаги следующих дней не трогаем) */
@@ -643,14 +648,8 @@ export async function replayDay(token: string | null, storyId: string, dayId: st
   const user = await resolveUser(token);
   if (!user) return { ok: false };
   const supabase = await db();
-  // Перепрохождение допустимо только для последнего пройденного дня, иначе ломается связность флагов
-  const { data: rows } = await supabase.from("progresses").select("day_id").eq("user_id", user.id).eq("story_id", storyId);
-  const { data: days } = await supabase.from("days").select("id, day_number").eq("story_id", storyId);
-  const numberOf = new Map(((days || []) as Array<{ id: string; day_number: number }>).map(d => [d.id, d.day_number]));
-  const latest = Math.max(0, ...((rows || []) as Array<{ day_id: string }>).map(r => numberOf.get(r.day_id) || 0));
-  if (numberOf.get(dayId) !== latest) return { ok: false };
-  const { error } = await supabase.from("progresses").delete().eq("user_id", user.id).eq("story_id", storyId).eq("day_id", dayId);
-  return { ok: !error };
+  const {data,error}=await supabase.rpc("reset_reader_progress",{p_user_id:user.id,p_story_id:storyId,p_day_id:dayId,p_wait_hours:config.defaultWaitHours});
+  return {ok:!error&&data===true};
 }
 
 // ---------------------------------------------------------------------------
@@ -672,13 +671,13 @@ export async function redeemSkipCredit(token: string | null, storyId: string, da
 
 export async function createInvoice(
   token: string | null,
-  input: { product: "skip_day" | "season_pass"; storyId: string; dayNumber?: number }
+  input: { product: InvoiceProduct; storyId: string; dayNumber?: number; expectedPrice?: number; expectedStories?: string[] }
 ): Promise<{ ok: true; link: string } | { ok: false; error: string }> {
   if (!isUuid(input.storyId)) return { ok: false, error: "Некорректная история" };
   const user = await resolveUser(token);
   if (!user || user.is_guest || Number(user.telegram_id)<=0) return { ok: false, error: "Покупки доступны в Telegram" };
   if (!config.paymentsEnabled || await sessionChannel(token)!=="telegram") return { ok: false, error: "Оплата Stars доступна только в Telegram" };
-  if (input.product !== "skip_day" && input.product !== "season_pass") return { ok: false, error: "Неизвестный продукт" };
+  if (!["skip_day","season_pass","archive_pass"].includes(input.product)) return { ok: false, error: "Неизвестный продукт" };
   const freeCtx = await loadAccessContext(user, input.storyId);
   if (freeCtx.free) return { ok: false, error: "Эта история для вас бесплатна" };
   const supabase = await db();
@@ -689,6 +688,7 @@ export async function createInvoice(
     if (input.product === "skip_day") {
       if (!Number.isInteger(input.dayNumber) || (input.dayNumber as number) < 1) return { ok: false, error: "Некорректная глава" };
       if (!freeCtx.access.some(d => d.dayNumber === input.dayNumber && d.status === "waiting" && d.skippable)) return { ok: false, error: "Глава не требует покупки" };
+      if(input.expectedPrice!==undefined&&input.expectedPrice!==config.prices.skipDay)return {ok:false,error:"Цена изменилась. Обновите страницу."};
       const payload = await createPaymentOrder({ product: "skip_day", storyId: input.storyId, dayNumber: input.dayNumber!, userId: user.id }, config.prices.skipDay);
       const link = await createStarsInvoiceLink({
         title: `Глава ${input.dayNumber} — сейчас`,
@@ -699,8 +699,19 @@ export async function createInvoice(
       await writeEvent(user.id, "invoice", payload, input.storyId).catch(() => undefined);
       return { ok: true, link };
     }
+    if(input.product==="archive_pass"){
+      const quote=await getArchiveQuote(user.id,"XTR");
+      if(!freeCtx.access.some(d=>d.status==="completed")||!quote.price||!quote.stories.some(s=>s.id===input.storyId)) return {ok:false,error:"Предложение изменилось. Обновите страницу."};
+      const ids=quote.stories.map(s=>s.id);
+      if((input.expectedPrice!==undefined&&input.expectedPrice!==quote.price)||(input.expectedStories&&JSON.stringify(input.expectedStories)!==JSON.stringify(ids)))return {ok:false,error:"Предложение изменилось. Обновите страницу."};
+      const payload=await createPaymentOrder({product:"season_pass",storyId:ids[0],dayNumber:null,userId:user.id,archiveStoryIds:ids},quote.price);
+      const link=await createStarsInvoiceLink({title:"Архив историй без ожидания",description:"Все оставшиеся главы: "+quote.stories.map(s=>s.title).join(", "),payload,stars:quote.price});
+      await writeEvent(user.id,"invoice",payload,input.storyId,null,"archive_pass").catch(()=>undefined);
+      return {ok:true,link};
+    }
     const quote = seasonQuote(freeCtx.access, config.prices.skipDay, config.prices.seasonPass);
     if (!quote.price) return { ok: false, error: "Пропуск на всю историю сейчас не нужен" };
+    if(input.expectedPrice!==undefined&&input.expectedPrice!==quote.price)return {ok:false,error:"Цена изменилась. Обновите страницу."};
     const payload = await createPaymentOrder({ product: "season_pass", storyId: input.storyId, dayNumber: null, userId: user.id }, quote.price);
     const link = await createStarsInvoiceLink({
       title: "Сезонный пропуск",
@@ -725,10 +736,10 @@ export async function setChapterNotifications(token: string | null, enabled: boo
   return {ok:!error&&data===true};
 }
 
-export async function createWebInvoice(token:string|null,input:{product:"skip_day"|"season_pass";storyId:string;dayNumber?:number}):Promise<{ok:true;url:string}|{ok:false;error:string}>{
+export async function createWebInvoice(token:string|null,input:{product:InvoiceProduct;storyId:string;dayNumber?:number;expectedPrice?:number;expectedStories?:string[]}):Promise<{ok:true;url:string}|{ok:false;error:string}>{
  const user=await resolveUser(token);
  if(!user||user.is_guest||await sessionChannel(token)!=="web"||!webPaymentMode())return {ok:false,error:"Веб-оплата недоступна. Войдите в аккаунт через браузер."};
- if(!isUuid(input.storyId)||!["skip_day","season_pass"].includes(input.product))return {ok:false,error:"Некорректный продукт."};
+ if(!isUuid(input.storyId)||!["skip_day","season_pass","archive_pass"].includes(input.product))return {ok:false,error:"Некорректный продукт."};
  const client=await db();
  const [identity,story]=await Promise.all([client.from("auth_identities").select("subject").eq("user_id",user.id).eq("provider","email").maybeSingle(),client.from("stories").select("title,status").eq("id",input.storyId).maybeSingle()]);
  if(!identity.data?.subject)return {ok:false,error:"Сначала привяжите почту."};
@@ -739,8 +750,16 @@ export async function createWebInvoice(token:string|null,input:{product:"skip_da
   const base=webBasePrices();
   let amount=0;
   if(input.product==="skip_day"&&Number.isInteger(input.dayNumber)&&ctx.access.some(d=>d.dayNumber===input.dayNumber&&d.status==="waiting"&&d.skippable))amount=base.skip;
-  if(input.product==="season_pass")amount=seasonQuote(ctx.access,base.skip,base.cap).price;
+  if(input.product==="archive_pass"){
+   const quote=await getArchiveQuote(user.id,"RUB");if(!ctx.access.some(d=>d.status==="completed")||!quote.price||!quote.stories.some(s=>s.id===input.storyId))return {ok:false,error:"Предложение изменилось. Обновите страницу."};
+   const ids=quote.stories.map(s=>s.id);
+   if((input.expectedPrice!==undefined&&input.expectedPrice!==quote.price)||(input.expectedStories&&JSON.stringify(input.expectedStories)!==JSON.stringify(ids)))return {ok:false,error:"Предложение изменилось. Обновите страницу."};
+   const order=await createRobokassaOrder({userId:user.id,storyId:ids[0],product:"season_pass",dayNumber:null,archiveStoryIds:ids},quote.price,identity.data.subject,"Архив без ожидания: "+quote.stories.map(s=>s.title).join(", "));
+   await writeEvent(user.id,"invoice","robo:"+order.id,input.storyId,null,"archive_pass").catch(()=>undefined);return {ok:true,url:order.url};
+  }
+  if(input.product==="season_pass")amount=seasonQuote(ctx.access,base.skip,base.cap,"RUB").price;
   if(!amount)return {ok:false,error:"Этот доступ уже открыт или не требуется."};
+  if(input.expectedPrice!==undefined&&input.expectedPrice!==amount)return {ok:false,error:"Цена изменилась. Обновите страницу."};
   const order=await createRobokassaOrder({userId:user.id,storyId:input.storyId,product:input.product,dayNumber:input.product==="skip_day"?input.dayNumber!:null},amount,identity.data.subject,input.product==="skip_day"?`Глава ${input.dayNumber} — ${story.data.title}`:`История без ожидания — ${story.data.title}`);
   await writeEvent(user.id,"invoice","robo:"+order.id,input.storyId).catch(()=>undefined);
   return {ok:true,url:order.url};
@@ -748,6 +767,6 @@ export async function createWebInvoice(token:string|null,input:{product:"skip_da
 }
 export async function getWebOrderStatus(token:string|null,id:number){
  const user=await resolveUser(token);if(!user||!Number.isSafeInteger(id)||id<=0)return null;
- const client=await db();const {data,error}=await client.from("web_payment_orders").select("status,story_id,amount_kopecks,mode").eq("id",id).eq("user_id",user.id).maybeSingle();
+ const client=await db();const {data,error}=await client.from("web_payment_orders").select("status,story_id,amount_kopecks,mode,archive_story_ids").eq("id",id).eq("user_id",user.id).maybeSingle();
  return error?null:data;
 }
