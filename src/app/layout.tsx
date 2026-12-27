@@ -13,9 +13,9 @@ export const metadata: Metadata = {
   title: "Полночь — истории в переписке",
   description:
     "Интерактивные истории, которые происходят в чате. Ваши ответы меняют ход событий и финал.",
-  robots: { index: false },
+  robots: { index: false, follow: false },
   manifest:"/manifest.webmanifest",
-  icons:{icon:"/icons/polnoch-192.png",apple:"/icons/polnoch-180.png"},
+  icons:{icon:[{url:"/favicon.ico",sizes:"16x16 32x32 48x48 64x64",type:"image/x-icon"},{url:"/icons/polnoch-v2-192.png",sizes:"192x192",type:"image/png"}],apple:{url:"/icons/polnoch-v2-180.png",sizes:"180x180",type:"image/png"}},
   appleWebApp:{capable:true,statusBarStyle:"black-translucent",title:"Полночь"},
 };
 

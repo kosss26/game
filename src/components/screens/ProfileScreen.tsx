@@ -72,7 +72,7 @@ export function ProfileScreen() {
         <header className="archive-brand">
           <span className="archive-brandmark">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icons/polnoch-192.png" width={25} height={25} alt=""/>
+            <img src="/icons/polnoch-v2-192.png" width={25} height={25} alt=""/>
             <span>Полночь</span>
           </span>
           <span>Архив читателя</span>
