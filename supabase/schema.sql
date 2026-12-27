@@ -496,3 +496,361 @@ $$ LANGUAGE plpgsql SET search_path=public;
 DROP TRIGGER IF EXISTS append_progress_events_trigger ON progresses;
 CREATE TRIGGER append_progress_events_trigger AFTER INSERT OR UPDATE OF completed ON progresses FOR EACH ROW EXECUTE FUNCTION append_progress_events();
 CREATE INDEX IF NOT EXISTS idx_progresses_day_completed ON progresses(day_id,completed);
+-- Additive, replay-safe migration. Existing UUIDs and positive Telegram IDs stay unchanged.
+ALTER TABLE users ALTER COLUMN telegram_id DROP NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code UUID NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX IF NOT EXISTS users_referral_code_key ON users(referral_code);
+
+CREATE TABLE IF NOT EXISTS auth_identities (
+  provider TEXT NOT NULL CHECK(provider IN ('email','telegram')),
+  subject TEXT NOT NULL,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  verified_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(provider,subject),
+  UNIQUE(user_id,provider)
+);
+ALTER TABLE auth_identities ENABLE ROW LEVEL SECURITY;
+-- Canonical Telegram ID remains on users during transition for the existing bot.
+INSERT INTO auth_identities(provider,subject,user_id)
+ SELECT 'telegram',telegram_id::text,id FROM users WHERE telegram_id>0
+ ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS email_codes (
+  id UUID PRIMARY KEY,
+  requester_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT now()+interval '10 minutes',
+  attempts INT NOT NULL DEFAULT 0,
+  used_at TIMESTAMPTZ
+);
+ALTER TABLE email_codes ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS email_codes_email_time ON email_codes(email,created_at);
+CREATE INDEX IF NOT EXISTS email_codes_requester_time ON email_codes(requester_id,created_at);
+CREATE TABLE IF NOT EXISTS merged_progress_archive (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ story_id UUID NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+ previous_run JSONB NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE merged_progress_archive ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION reserve_email_code(p_id UUID,p_requester UUID,p_email TEXT,p_hash TEXT)
+RETURNS BOOLEAN AS $$
+BEGIN
+ IF p_email<>lower(p_email) OR length(p_email)>254 OR length(p_hash)<>64 THEN RETURN FALSE; END IF;
+ PERFORM pg_advisory_xact_lock(hashtext('email:'||p_email));
+ PERFORM pg_advisory_xact_lock(hashtext('requester:'||p_requester::text));
+ IF EXISTS(SELECT 1 FROM email_codes WHERE (email=p_email OR requester_id=p_requester) AND created_at>now()-interval '60 seconds') THEN RETURN FALSE; END IF;
+ IF (SELECT count(*) FROM email_codes WHERE email=p_email AND created_at>now()-interval '1 hour')>=5 OR
+    (SELECT count(*) FROM email_codes WHERE requester_id=p_requester AND created_at>now()-interval '1 hour')>=5 THEN RETURN FALSE; END IF;
+ DELETE FROM email_codes WHERE created_at<now()-interval '1 day';
+ UPDATE email_codes SET used_at=now() WHERE requester_id=p_requester AND used_at IS NULL;
+ INSERT INTO email_codes(id,requester_id,email,code_hash) VALUES(p_id,p_requester,p_email,p_hash);
+ RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+
+-- Called only after proof of the existing session and the emailed one-time code.
+-- Merge coherent whole story runs, not inconsistent chapters from two routes.
+CREATE OR REPLACE FUNCTION verify_email_code(p_id UUID,p_requester UUID,p_hash TEXT,p_merge BOOLEAN)
+RETURNS JSONB AS $$
+DECLARE
+ c email_codes%ROWTYPE;
+ source_user users%ROWTYPE;
+ target_user users%ROWTYPE;
+ target_id UUID;
+ story UUID;
+ source_score BIGINT;
+ target_score BIGINT;
+ merged_endings JSONB;
+BEGIN
+ SELECT * INTO c FROM email_codes WHERE id=p_id AND requester_id=p_requester FOR UPDATE;
+ IF NOT FOUND OR c.used_at IS NOT NULL OR c.expires_at<=now() OR c.attempts>=5 THEN RETURN jsonb_build_object('status','invalid'); END IF;
+ IF c.code_hash<>p_hash THEN
+   UPDATE email_codes SET attempts=attempts+1 WHERE id=p_id;
+   RETURN jsonb_build_object('status','invalid');
+ END IF;
+ PERFORM pg_advisory_xact_lock(hashtext('email:'||c.email));
+ SELECT user_id INTO target_id FROM auth_identities WHERE provider='email' AND subject=c.email;
+ PERFORM 1 FROM users WHERE id IN (p_requester,coalesce(target_id,p_requester)) ORDER BY id FOR UPDATE;
+ SELECT * INTO source_user FROM users WHERE id=p_requester;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','invalid'); END IF;
+ IF EXISTS(SELECT 1 FROM auth_identities WHERE user_id=p_requester AND provider='email' AND subject<>c.email) THEN
+   RETURN jsonb_build_object('status','different_email');
+ END IF;
+ IF target_id IS NULL OR target_id=p_requester THEN
+   INSERT INTO auth_identities(provider,subject,user_id) VALUES('email',c.email,p_requester) ON CONFLICT DO NOTHING;
+   UPDATE users SET is_guest=FALSE,telegram_id=CASE WHEN telegram_id<0 THEN NULL ELSE telegram_id END,
+      first_name=CASE WHEN is_guest THEN 'Читатель' ELSE first_name END WHERE id=p_requester;
+   UPDATE email_codes SET used_at=now() WHERE id=p_id;
+   RETURN jsonb_build_object('status','ok','userId',p_requester);
+ END IF;
+ SELECT * INTO target_user FROM users WHERE id=target_id;
+ IF NOT FOUND THEN RETURN jsonb_build_object('status','invalid'); END IF;
+ IF EXISTS(SELECT 1 FROM admin_users WHERE user_id IN (p_requester,target_id)) OR
+    (coalesce(source_user.telegram_id,0)>0 AND coalesce(target_user.telegram_id,0)>0) THEN
+   RETURN jsonb_build_object('status','manual');
+ END IF;
+ IF NOT p_merge THEN RETURN jsonb_build_object('status','confirm_merge'); END IF;
+ -- Prefer the most completed chapters, then the highest chapter, then the more complete history.
+ FOR story IN SELECT DISTINCT story_id FROM progresses WHERE user_id=p_requester LOOP
+   SELECT coalesce(sum(CASE WHEN p.completed THEN 1000000000 ELSE 0 END)+max(d.day_number)*1000000+sum(jsonb_array_length(p.history)),0)
+     INTO source_score FROM progresses p JOIN days d ON d.id=p.day_id WHERE p.user_id=p_requester AND p.story_id=story;
+   SELECT coalesce(sum(CASE WHEN p.completed THEN 1000000000 ELSE 0 END)+max(d.day_number)*1000000+sum(jsonb_array_length(p.history)),0)
+     INTO target_score FROM progresses p JOIN days d ON d.id=p.day_id WHERE p.user_id=target_id AND p.story_id=story;
+   IF source_score>target_score THEN
+     INSERT INTO merged_progress_archive(user_id,story_id,previous_run)
+      SELECT target_id,story,to_jsonb(p) FROM progresses p WHERE p.user_id=target_id AND p.story_id=story;
+     DELETE FROM progresses WHERE user_id=target_id AND story_id=story;
+     UPDATE progresses SET user_id=target_id WHERE user_id=p_requester AND story_id=story;
+   ELSE
+     INSERT INTO merged_progress_archive(user_id,story_id,previous_run)
+       SELECT target_id,story,to_jsonb(p) FROM progresses p WHERE p.user_id=p_requester AND p.story_id=story;
+   END IF;
+ END LOOP;
+ -- Preserve purchases, order receipts and event history, even when the other run won.
+ UPDATE purchases SET user_id=target_id WHERE user_id=p_requester;
+ UPDATE payment_orders SET user_id=target_id WHERE user_id=p_requester;
+ IF to_regclass('public.web_payment_orders') IS NOT NULL THEN UPDATE web_payment_orders SET user_id=target_id WHERE user_id=p_requester; END IF;
+ IF to_regclass('public.push_subscriptions') IS NOT NULL THEN UPDATE push_subscriptions SET user_id=target_id WHERE user_id=p_requester; END IF;
+ IF to_regclass('public.web_support_requests') IS NOT NULL THEN UPDATE web_support_requests SET user_id=target_id WHERE user_id=p_requester; END IF;
+ UPDATE product_events SET user_id=target_id WHERE user_id=p_requester;
+ UPDATE ending_shares SET user_id=target_id WHERE user_id=p_requester;
+ UPDATE merged_progress_archive SET user_id=target_id WHERE user_id=p_requester;
+ DELETE FROM choice_events a WHERE a.user_id=p_requester AND EXISTS(SELECT 1 FROM choice_events b WHERE b.user_id=target_id AND b.scene_id=a.scene_id);
+ UPDATE choice_events SET user_id=target_id WHERE user_id=p_requester;
+ -- Merge collections per story, never replace one with another.
+ SELECT coalesce(jsonb_object_agg(k,arr),'{}'::jsonb) INTO merged_endings FROM (
+   SELECT k,jsonb_agg(DISTINCT value) arr FROM (
+     SELECT key k,jsonb_array_elements(value) value FROM jsonb_each(coalesce(source_user.meta->'endings','{}'::jsonb))
+     UNION ALL SELECT key k,jsonb_array_elements(value) value FROM jsonb_each(coalesce(target_user.meta->'endings','{}'::jsonb))
+   ) v GROUP BY k
+ ) e;
+ IF coalesce(source_user.telegram_id,0)>0 THEN
+   UPDATE users SET telegram_id=NULL WHERE id=p_requester;
+   UPDATE users SET telegram_id=source_user.telegram_id,first_name=source_user.first_name,username=source_user.username,photo_url=source_user.photo_url,
+       bot_blocked=source_user.bot_blocked WHERE id=target_id;
+ END IF;
+ -- A source without a positive Telegram ID has no identity except guest session.
+ UPDATE auth_identities SET user_id=target_id WHERE user_id=p_requester AND provider='telegram';
+ UPDATE users SET referred_by=target_id WHERE referred_by=p_requester AND id<>target_id;
+ UPDATE users SET referred_by=NULL WHERE id=target_id AND referred_by=p_requester;
+ UPDATE users SET is_guest=FALSE,
+   skip_credits=skip_credits+source_user.skip_credits,
+   meta=(source_user.meta||meta)||jsonb_build_object('endings',merged_endings)
+   WHERE id=target_id;
+ -- Old session tokens refer to the removed source UUID and cannot authenticate.
+ DELETE FROM users WHERE id=p_requester;
+ RETURN jsonb_build_object('status','ok','userId',target_id);
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE TABLE IF NOT EXISTS referral_rewards (
+ referred_user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ referrer_id UUID REFERENCES users(id) ON DELETE SET NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE referral_rewards ENABLE ROW LEVEL SECURITY;
+-- Historical Telegram referrals were awarded by the old signup path. Don't award twice.
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM app_settings WHERE key='crossplatform_referral_backfill_v1') THEN
+  INSERT INTO referral_rewards(referred_user_id,referrer_id)
+   SELECT id,referred_by FROM users WHERE telegram_id>0 AND NOT is_guest AND referred_by IS NOT NULL ON CONFLICT DO NOTHING;
+  INSERT INTO app_settings(key,value) VALUES('crossplatform_referral_backfill_v1','true'::jsonb) ON CONFLICT DO NOTHING;
+ END IF;
+END $$;
+CREATE OR REPLACE FUNCTION grant_verified_referral(p_user_id UUID,p_amount INT)
+RETURNS BOOLEAN AS $$
+DECLARE ref UUID;
+BEGIN
+ SELECT referred_by INTO ref FROM users WHERE id=p_user_id AND NOT is_guest FOR UPDATE;
+ IF ref IS NULL OR ref=p_user_id OR p_amount<=0 OR NOT EXISTS(SELECT 1 FROM users WHERE id=ref AND NOT is_guest) THEN RETURN FALSE; END IF;
+ INSERT INTO referral_rewards(referred_user_id,referrer_id) VALUES(p_user_id,ref) ON CONFLICT DO NOTHING;
+ IF NOT FOUND THEN RETURN FALSE; END IF;
+ UPDATE users SET skip_credits=skip_credits+p_amount WHERE id=ref;
+ RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ endpoint TEXT NOT NULL UNIQUE,
+ p256dh TEXT NOT NULL,
+ auth TEXT NOT NULL,
+ enabled BOOLEAN NOT NULL DEFAULT TRUE,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id,enabled);
+CREATE OR REPLACE FUNCTION set_notification_pref(p_user_id UUID,p_key TEXT,p_value BOOLEAN,p_offset INT)
+RETURNS BOOLEAN AS $$
+BEGIN
+ IF p_key NOT IN ('notifications_enabled','web_push_enabled','email_notifications_enabled') OR abs(p_offset)>840 THEN RETURN FALSE; END IF;
+ UPDATE users SET meta=jsonb_set(jsonb_set(coalesce(meta,'{}'::jsonb),ARRAY[p_key],to_jsonb(p_value),true),'{notification_offset}',to_jsonb(p_offset),true) WHERE id=p_user_id AND NOT is_guest;
+ IF NOT FOUND THEN RETURN FALSE; END IF;
+ IF p_value THEN UPDATE progresses SET notify_attempt_at=now() WHERE user_id=p_user_id AND completed AND notified_at IS NULL; END IF;
+ RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+-- Separate, immutable RUB order ledger. Existing Stars records are unchanged.
+CREATE TABLE IF NOT EXISTS web_payment_orders (
+ id INT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+ user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ story_id UUID NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+ product TEXT NOT NULL CHECK(product IN ('skip_day','season_pass')),
+ day_number INT,
+ amount_kopecks INT NOT NULL CHECK(amount_kopecks>0),
+ mode TEXT NOT NULL CHECK(mode IN ('test','live')),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','granted','review')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ paid_at TIMESTAMPTZ,
+ CHECK((product='skip_day' AND day_number>1) OR (product='season_pass' AND day_number IS NULL))
+);
+ALTER TABLE web_payment_orders ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS web_payment_receipts (
+ order_id INT NOT NULL,
+ mode TEXT NOT NULL CHECK(mode IN ('test','live')),
+ amount_kopecks INT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('granted','review')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ PRIMARY KEY(order_id,mode)
+);
+ALTER TABLE web_payment_receipts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchases ADD COLUMN IF NOT EXISTS rubles_kopecks INT NOT NULL DEFAULT 0;
+ALTER TABLE purchases ADD COLUMN IF NOT EXISTS web_order_id INT UNIQUE REFERENCES web_payment_orders(id) ON DELETE SET NULL;
+ALTER TABLE purchases DROP CONSTRAINT IF EXISTS purchases_source_check;
+ALTER TABLE purchases ADD CONSTRAINT purchases_source_check CHECK(source IN ('stars','credit','gift','robokassa','robokassa_test'));
+CREATE INDEX IF NOT EXISTS idx_web_order_user ON web_payment_orders(user_id,created_at);
+CREATE OR REPLACE FUNCTION accept_web_payment(p_order_id INT,p_mode TEXT,p_amount INT,p_allow_test BOOLEAN)
+RETURNS TEXT AS $$
+DECLARE ord web_payment_orders%ROWTYPE; receipt web_payment_receipts%ROWTYPE;
+BEGIN
+ PERFORM pg_advisory_xact_lock(p_order_id);
+ SELECT * INTO receipt FROM web_payment_receipts WHERE order_id=p_order_id AND mode=p_mode;
+ IF FOUND THEN
+   IF receipt.amount_kopecks<>p_amount THEN RETURN 'review'; END IF;
+   RETURN CASE WHEN receipt.status='granted' THEN 'duplicate' ELSE 'review' END;
+ END IF;
+ SELECT * INTO ord FROM web_payment_orders WHERE id=p_order_id;
+ IF NOT FOUND OR ord.mode<>p_mode OR ord.amount_kopecks<>p_amount OR (p_mode='test' AND NOT p_allow_test) THEN
+   INSERT INTO web_payment_receipts(order_id,mode,amount_kopecks,status) VALUES(p_order_id,p_mode,p_amount,'review');
+   IF FOUND AND ord.id IS NOT NULL AND ord.mode=p_mode THEN UPDATE web_payment_orders SET status='review' WHERE id=p_order_id; END IF;
+   RETURN 'review';
+ END IF;
+ PERFORM 1 FROM users WHERE id=ord.user_id FOR UPDATE;
+ -- Same lock as Stars/bonus grant. Concurrent purchases across payment rails cannot double-grant.
+ IF EXISTS(SELECT 1 FROM purchases p WHERE p.user_id=ord.user_id AND p.story_id=ord.story_id
+     AND (p.source<>'robokassa_test' OR p_mode='test')
+     AND (p.product='season_pass' OR (ord.product='skip_day' AND p.product='skip_day' AND p.day_number=ord.day_number))) THEN
+   INSERT INTO web_payment_receipts(order_id,mode,amount_kopecks,status) VALUES(p_order_id,p_mode,p_amount,'review');
+   UPDATE web_payment_orders SET status='review',paid_at=now() WHERE id=p_order_id;
+   RETURN 'review';
+ END IF;
+ INSERT INTO purchases(user_id,story_id,product,day_number,stars,source,rubles_kopecks,web_order_id)
+  VALUES(ord.user_id,ord.story_id,ord.product,ord.day_number,0,CASE WHEN p_mode='test' THEN 'robokassa_test' ELSE 'robokassa' END,p_amount,p_order_id);
+ INSERT INTO web_payment_receipts(order_id,mode,amount_kopecks,status) VALUES(p_order_id,p_mode,p_amount,'granted');
+ UPDATE web_payment_orders SET status='granted',paid_at=now() WHERE id=p_order_id;
+ RETURN 'granted';
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE OR REPLACE FUNCTION reserve_web_payment(p_user_id UUID,p_story_id UUID,p_product TEXT,p_day_number INT,p_amount INT,p_mode TEXT)
+RETURNS INT AS $$
+DECLARE result INT;
+BEGIN
+ PERFORM 1 FROM users WHERE id=p_user_id AND NOT is_guest FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM auth_identities WHERE user_id=p_user_id AND provider='email') THEN RETURN NULL; END IF;
+ IF EXISTS(SELECT 1 FROM purchases p WHERE p.user_id=p_user_id AND p.story_id=p_story_id AND (p.source<>'robokassa_test' OR p_mode='test') AND
+  (p.product='season_pass' OR (p_product='skip_day' AND p.product='skip_day' AND p.day_number=p_day_number))) THEN RETURN NULL; END IF;
+ SELECT id INTO result FROM web_payment_orders WHERE user_id=p_user_id AND story_id=p_story_id AND product=p_product
+   AND day_number IS NOT DISTINCT FROM p_day_number AND mode=p_mode AND amount_kopecks=p_amount AND status='pending' AND created_at>now()-interval '15 minutes' ORDER BY id DESC LIMIT 1;
+ IF FOUND THEN RETURN result; END IF;
+ INSERT INTO web_payment_orders(user_id,story_id,product,day_number,amount_kopecks,mode) VALUES(p_user_id,p_story_id,p_product,p_day_number,p_amount,p_mode) RETURNING id INTO result;
+ RETURN result;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+CREATE TABLE IF NOT EXISTS web_support_requests(
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('support','payment','privacy')),
+ message TEXT NOT NULL CHECK(length(message) BETWEEN 5 AND 2000),
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE web_support_requests ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_web_support_user_time ON web_support_requests(user_id,created_at);
+CREATE OR REPLACE FUNCTION reserve_support_request(p_user_id UUID,p_kind TEXT,p_message TEXT)
+RETURNS UUID AS $$
+DECLARE result UUID;
+BEGIN
+ PERFORM 1 FROM users WHERE id=p_user_id FOR UPDATE;
+ IF NOT FOUND OR length(p_message)<5 OR length(p_message)>2000 OR p_kind NOT IN ('support','payment','privacy') THEN RETURN NULL;END IF;
+ IF (SELECT count(*) FROM web_support_requests WHERE user_id=p_user_id AND created_at>now()-interval '1 hour')>=3 THEN RETURN NULL;END IF;
+ INSERT INTO web_support_requests(user_id,kind,message) VALUES(p_user_id,p_kind,p_message) RETURNING id INTO result;
+ RETURN result;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+ALTER TABLE web_support_requests ADD COLUMN IF NOT EXISTS reply TEXT;
+
+CREATE OR REPLACE FUNCTION get_product_analytics()
+RETURNS JSONB AS $$
+WITH opens AS (
+ SELECT user_id, (created_at AT TIME ZONE 'UTC')::date AS d, source FROM product_events WHERE kind='open'
+), first_open AS (
+ SELECT DISTINCT ON(user_id) user_id,d,source FROM opens ORDER BY user_id,d
+), cohort AS (
+ SELECT f.user_id,f.d, f.source,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+1) AS r1,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+3) AS r3,
+ EXISTS (SELECT 1 FROM opens o WHERE o.user_id=f.user_id AND o.d=f.d+7) AS r7
+ FROM first_open f WHERE f.d >= (now() AT TIME ZONE 'UTC')::date-30
+), stages AS (
+ SELECT kind, count(DISTINCT user_id)::int AS readers, count(*)::int AS events FROM product_events GROUP BY kind
+), sources AS (
+ SELECT f.source, count(*)::int AS readers,
+ count(*) FILTER(WHERE EXISTS(SELECT 1 FROM purchases p WHERE p.user_id=f.user_id AND p.source IN ('stars','robokassa')))::int AS buyers
+ FROM first_open f GROUP BY f.source
+), story_revenue AS (
+ SELECT s.title,count(p.id)::int AS purchases,coalesce(sum(p.stars),0)::int AS stars,coalesce(sum(p.rubles_kopecks),0)::bigint AS rubles_kopecks
+ FROM stories s LEFT JOIN purchases p ON p.story_id=s.id AND p.source IN ('stars','robokassa') GROUP BY s.id,s.title
+)
+SELECT jsonb_build_object(
+ 'stages',coalesce((SELECT jsonb_agg(stages) FROM stages),'[]'::jsonb),
+ 'sources',coalesce((SELECT jsonb_agg(sources) FROM sources),'[]'::jsonb),
+ 'storyRevenue',coalesce((SELECT jsonb_agg(story_revenue) FROM story_revenue),'[]'::jsonb),
+ 'retention', (SELECT jsonb_build_object(
+ 'd1',count(*) FILTER(WHERE r1 AND d<=(now() AT TIME ZONE 'UTC')::date-1), 'n1',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-1),
+ 'd3',count(*) FILTER(WHERE r3 AND d<=(now() AT TIME ZONE 'UTC')::date-3), 'n3',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-3),
+ 'd7',count(*) FILTER(WHERE r7 AND d<=(now() AT TIME ZONE 'UTC')::date-7), 'n7',count(*) FILTER(WHERE d<=(now() AT TIME ZONE 'UTC')::date-7)) FROM cohort),
+ 'paymentReview',(SELECT count(*) FROM payment_receipts WHERE status='review')
+);
+$$ LANGUAGE sql STABLE SET search_path=public;
+ALTER TABLE progresses ADD COLUMN IF NOT EXISTS checkpoint_revision INT NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION record_story_ending(p_user UUID,p_story UUID,p_ending TEXT)
+RETURNS BOOLEAN AS $$
+DECLARE current_meta JSONB; collection JSONB; endings JSONB;
+BEGIN
+ SELECT meta INTO current_meta FROM users WHERE id=p_user FOR UPDATE;
+ IF NOT FOUND OR length(p_ending)=0 OR length(p_ending)>64 THEN RETURN FALSE;END IF;
+ collection=coalesce(current_meta->'endings','{}'::jsonb);
+ endings=coalesce(collection->p_story::text,'[]'::jsonb);
+ IF NOT endings ? p_ending THEN endings=endings||jsonb_build_array(p_ending);END IF;
+ UPDATE users SET meta=jsonb_set(coalesce(current_meta,'{}'::jsonb),'{endings}',jsonb_set(collection,ARRAY[p_story::text],endings,true),true) WHERE id=p_user;
+ RETURN TRUE;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+-- Completion and its ending collection are committed together.
+CREATE OR REPLACE FUNCTION store_completed_ending()
+RETURNS TRIGGER AS $$
+BEGIN
+ IF NEW.completed AND NOT OLD.completed AND NEW.flags ? '__ending' THEN
+  PERFORM record_story_ending(NEW.user_id,NEW.story_id,NEW.flags->>'__ending');
+ END IF;
+ RETURN NEW;
+END
+$$ LANGUAGE plpgsql SET search_path=public;
+DROP TRIGGER IF EXISTS store_completed_ending_trigger ON progresses;
+CREATE TRIGGER store_completed_ending_trigger AFTER UPDATE OF completed ON progresses FOR EACH ROW EXECUTE FUNCTION store_completed_ending();

@@ -290,6 +290,8 @@ export async function getAnalytics(): Promise<{
   completed: number;
   purchases: number;
   stars: number;
+  rublesKopecks:number;
+  webPurchases:number;
   funnels: Array<{ storyId: string; title: string; days: DayFunnel[] }>;
 }> {
   await requireAdmin();
@@ -299,7 +301,7 @@ export async function getAnalytics(): Promise<{
     supabase.from("users").select("*", { count: "exact", head: true }).eq("is_guest", true),
     supabase.from("progresses").select("*", { count: "exact", head: true }),
     supabase.from("progresses").select("*", { count: "exact", head: true }).eq("completed", true),
-    supabase.from("purchases").select("stars, source"),
+    supabase.from("purchases").select("stars, source,rubles_kopecks"),
     supabase.from("stories").select("id, title").order("sort_order", { ascending: true }),
   ]);
 
@@ -319,7 +321,9 @@ export async function getAnalytics(): Promise<{
   }
 
   const paid = ((purchases || []) as Array<{ stars: number; source: string }>).filter(p => p.source === "stars");
+  const webPaid=((purchases||[]) as Array<{source:string;rubles_kopecks:number}>).filter(p=>p.source==="robokassa");
   return {
+    rublesKopecks:webPaid.reduce((a,p)=>a+(p.rubles_kopecks||0),0),webPurchases:webPaid.length,
     users: users || 0,
     guests: guests || 0,
     started: started || 0,
@@ -339,7 +343,7 @@ export async function getRecentErrors(): Promise<ErrorRow[]> {
 export interface ProductAnalytics {
   stages:Array<{kind:string;readers:number;events:number}>;
   sources:Array<{source:string;readers:number;buyers:number}>;
-  storyRevenue:Array<{title:string;purchases:number;stars:number}>;
+  storyRevenue:Array<{title:string;purchases:number;stars:number;rubles_kopecks?:number}>;
   retention:{d1:number;n1:number;d3:number;n3:number;d7:number;n7:number};
   paymentReview:number;
 }
@@ -356,3 +360,5 @@ export async function getPaymentReview():Promise<Array<{charge_id:string;telegra
  const {data,error}=await client.from("payment_receipts").select("charge_id,telegram_id,currency,stars,created_at").eq("status","review").order("created_at",{ascending:false}).limit(30);
  return error?[]:data||[];
 }
+
+export async function getWebPaymentReview(){await requireAdmin();const client=await db();const {data,error}=await client.from("web_payment_receipts").select("order_id,mode,amount_kopecks,created_at,status").eq("status","review").order("created_at",{ascending:false}).limit(30);return error?[]:data||[];}

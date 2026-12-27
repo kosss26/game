@@ -7,10 +7,12 @@ export interface AccessSummaryInput {
   freeAccess: boolean;
   hasPass: boolean;
   paymentsEnabled: boolean;
+  currency?:"RUB"|"XTR";
   prices: { skipDay: number; seasonPass: number };
   finished: boolean;
 }
 
+export const formatPrice=(value:number,currency?:"RUB"|"XTR")=>currency==="RUB"?`${(value/100).toLocaleString("ru-RU",{maximumFractionDigits:2})} ₽`:`${value} ⭐`;
 const hours = (n: number) => plural(n, "час", "часа", "часов");
 
 /**
@@ -27,6 +29,6 @@ export function accessSummary(v: AccessSummaryInput): string | null {
   const span = min === max ? `${max} ${hours(max)}` : `${min}–${max} ${hours(max)}`;
   const base = `Каждая следующая глава открывается через ${span} после предыдущей.`;
   if (!v.paymentsEnabled) return base;
-  if (!v.prices.seasonPass) return `${base} Можно не ждать: глава — ${v.prices.skipDay} ⭐.`;
-  return `${base} Можно не ждать: глава — ${v.prices.skipDay} ⭐, вся история — ${v.prices.seasonPass} ⭐.`;
+  if (!v.prices.seasonPass) return `${base} Можно не ждать: глава — ${formatPrice(v.prices.skipDay,v.currency)}.`;
+  return `${base} Можно не ждать: глава — ${formatPrice(v.prices.skipDay,v.currency)}, вся история — ${formatPrice(v.prices.seasonPass,v.currency)}.`;
 }

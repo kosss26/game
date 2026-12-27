@@ -1,15 +1,17 @@
 "use server";
 
+import { historyExtends } from "@/lib/game/history-prefix";
 import { writeEvent, normalizedSource } from "@/lib/game/product-events";
 import { lastConfirmedRead } from "@/lib/game/journal";
 import { newestStory } from "@/lib/game/newest";
 import { db } from "@/lib/supabase/server";
-import { resolveUser, isUserAdmin } from "@/lib/auth/session";
+import { resolveUser, isUserAdmin,sessionChannel } from "@/lib/auth/session";
 import { config } from "@/lib/config";
 import { invitationLink } from "@/lib/invitation-links";
 import { isGlobalFree } from "@/lib/settings";
 import { computeAccess, canPlay, hasSeasonPass, type DayAccess } from "@/lib/game/access";
 import { createPaymentOrder, isUuid } from "@/lib/game/purchases";
+import { webPaymentMode,webBasePrices,createRobokassaOrder } from "@/lib/game/robokassa";
 import { seasonQuote } from "@/lib/game/season-price";
 import { createStarsInvoiceLink } from "@/lib/telegram/bot";
 import type {
@@ -92,6 +94,8 @@ export interface StoryView {
   hasPass: boolean;
   prices: { skipDay: number; seasonPass: number };
   paymentsEnabled: boolean;
+  currency?:"RUB"|"XTR";
+  webPaymentAvailable?:boolean;
   seasonQuote?: { count: number; separate: number; price: number };
   /** Бесплатный режим: все главы открыты */
   freeAccess: boolean;
@@ -140,16 +144,17 @@ async function hasFreeAccess(user: User | null): Promise<boolean> {
 
 async function loadAccessContext(user: User | null, storyId: string) {
   const supabase = await db();
-  const [{ data: storyRow }, { data: days }, progressRes, purchaseRes] = await Promise.all([
+  const [{ data: storyRow,error: storyError }, { data: days,error: daysError }, progressRes, purchaseRes] = await Promise.all([
     supabase.from("stories").select("meta").eq("id", storyId).maybeSingle(),
     supabase.from("days").select("*").eq("story_id", storyId).order("day_number", { ascending: true }),
     user
       ? supabase.from("progresses").select("day_id, completed, completed_at, flags, updated_at").eq("user_id", user.id).eq("story_id", storyId)
-      : Promise.resolve({ data: [] as Array<Pick<Progress, "day_id" | "completed" | "completed_at" | "flags" | "updated_at">> }),
+      : Promise.resolve({ data: [] as Array<Pick<Progress, "day_id" | "completed" | "completed_at" | "flags" | "updated_at">>,error:null }),
     user
-      ? supabase.from("purchases").select("product, day_number").eq("user_id", user.id).eq("story_id", storyId)
-      : Promise.resolve({ data: [] as Array<Pick<Purchase, "product" | "day_number">> }),
+      ? supabase.from("purchases").select("product, day_number,source").eq("user_id", user.id).eq("story_id", storyId)
+      : Promise.resolve({ data: [] as Purchase[],error:null }),
   ]);
+  if(storyError||daysError||progressRes.error||purchaseRes.error)throw new Error("Access unavailable");
   let allDays = (days || []) as Day[];
   // Для стендов/QA: принудительное время ожидания между днями
   const forced = process.env.FORCE_WAIT_HOURS;
@@ -157,7 +162,7 @@ async function loadAccessContext(user: User | null, storyId: string) {
     allDays = allDays.map(d => ({ ...d, meta: { ...(d.meta || {}), wait_hours: parseFloat(forced) } }));
   }
   const progresses = (progressRes.data || []) as Array<Pick<Progress, "day_id" | "completed" | "completed_at" | "flags" | "updated_at">>;
-  const purchases = (purchaseRes.data || []) as Array<Pick<Purchase, "product" | "day_number">>;
+  const purchases = ((purchaseRes.data || []) as Purchase[]).filter(p=>p.source!=="robokassa_test"||process.env.POLNOCH_STAGING==="true");
   const isAdmin = await isUserAdmin(user);
   const storyFree = !!((storyRow?.meta || {}) as StoryMeta).free;
   const free = storyFree || (await hasFreeAccess(user));
@@ -208,7 +213,7 @@ async function buildCatalog(user: User | null): Promise<CatalogItem[]> {
   const [dayRows, progressRows, purchaseRows, admin, free] = await Promise.all([
     supabase.from("days").select("id,story_id,day_number,title,status,unlock_at,estimated_minutes,meta").in("story_id",ids).order("day_number",{ascending:true}),
     user ? supabase.from("progresses").select("story_id,day_id,completed,completed_at,flags,updated_at").eq("user_id",user.id).in("story_id",ids) : Promise.resolve({data:[],error:null}),
-    user ? supabase.from("purchases").select("story_id,product,day_number").eq("user_id",user.id).in("story_id",ids) : Promise.resolve({data:[],error:null}),
+    user ? supabase.from("purchases").select("story_id,product,day_number,source").eq("user_id",user.id).in("story_id",ids) : Promise.resolve({data:[],error:null}),
     isUserAdmin(user), hasFreeAccess(user),
   ]);
   if (dayRows.error || progressRows.error || purchaseRows.error) throw new Error("Catalogue unavailable");
@@ -216,7 +221,7 @@ async function buildCatalog(user: User | null): Promise<CatalogItem[]> {
     const forced = process.env.FORCE_WAIT_HOURS;
     const allDays = ((dayRows.data || []) as Day[]).filter(d => d.story_id === s.id).map(d => forced ? {...d,meta:{...d.meta,wait_hours:parseFloat(forced)}} : d);
     const progresses = ((progressRows.data || []) as Progress[]).filter(p => p.story_id === s.id);
-    const purchases = ((purchaseRows.data || []) as Purchase[]).filter(p => p.story_id === s.id);
+    const purchases = ((purchaseRows.data || []) as Purchase[]).filter(p => p.story_id === s.id && (p.source!=="robokassa_test"||process.env.POLNOCH_STAGING==="true"));
     const ctx = {allDays, progresses, access:computeAccess({days:allDays,progresses,purchases,now:Date.now(),isAdmin:admin,freeAccess:free || !!storyMeta(s).free,defaultWaitHours:config.defaultWaitHours})};
     const upcoming = ctx.allDays.filter(d => d.status !== "published").length;
     const meta = storyMeta(s);
@@ -257,7 +262,7 @@ export async function getHome(token: string | null, source?: string): Promise<Ho
   if (user) await writeEvent(user.id, "open", new Date().toISOString().slice(0,10), null, null, normalizedSource(source)).catch(() => undefined);
   return {
     items: await buildCatalog(user),
-    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined),
+    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined,user&&!user.is_guest?user.referral_code:undefined),
     isGuest: !user || !!user.is_guest,
   };
 }
@@ -301,7 +306,7 @@ export async function getProfile(token: string | null): Promise<ProfileView> {
     },
     stories: profileStories,
     credits: user?.skip_credits ?? 0,
-    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined),
+    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined,user&&!user.is_guest?user.referral_code:undefined),
     invited,
     referralBonus: config.referralBonus,
     freeAccess: await hasFreeAccess(user),
@@ -327,6 +332,13 @@ export async function getStoryView(token: string | null, storyId: string): Promi
     const wait = ctx.access.find(d => d.status === "waiting");
     if (wait) await writeEvent(user.id, "waiting", wait.dayId, storyId, wait.dayId).catch(() => undefined);
   }
+  const channel=await sessionChannel(token);
+  const currency=channel==="telegram"?"XTR":"RUB";
+  const webMode=channel==="web"?webPaymentMode():null;
+  const webPrices=webBasePrices();
+  const skipPrice=currency==="XTR"?config.prices.skipDay:webPrices.skip;
+  const cap=currency==="XTR"?config.prices.seasonPass:webPrices.cap;
+  const identity=webMode&&user&&!user.is_guest?await supabase.from("auth_identities").select("subject").eq("provider","email").eq("user_id",user.id).maybeSingle():null;
   const endings = (user?.meta?.endings?.[storyId] || []) as string[];
 
   return {
@@ -335,14 +347,15 @@ export async function getStoryView(token: string | null, storyId: string): Promi
     upcomingDays: ctx.allDays.filter(d => d.status !== "published").length,
     credits: user?.skip_credits ?? 0,
     hasPass: hasSeasonPass(ctx.purchases),
-    prices: { skipDay: config.prices.skipDay, seasonPass: seasonQuote(ctx.access, config.prices.skipDay, config.prices.seasonPass).price },
-    seasonQuote: seasonQuote(ctx.access, config.prices.skipDay, config.prices.seasonPass),
-    paymentsEnabled: config.paymentsEnabled && !!user && !user.is_guest && !ctx.free,
+    prices: { skipDay: skipPrice, seasonPass: seasonQuote(ctx.access,skipPrice,cap).price },
+    seasonQuote: seasonQuote(ctx.access,skipPrice,cap),
+    currency,webPaymentAvailable:!!webMode&&!ctx.free,
+    paymentsEnabled: !ctx.free && !!user && !user.is_guest && (currency==="XTR" ? config.paymentsEnabled&&Number(user.telegram_id)>0 : !!webMode&&!!identity?.data?.subject),
     freeAccess: ctx.free,
     storyFree: ctx.storyFree,
     notificationsEnabled: user?.meta?.notifications_enabled === true,
     endingsUnlocked: endings,
-    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined),
+    shareLink: invitationLink(user && !user.is_guest ? Number(user.telegram_id) : undefined,user&&!user.is_guest?user.referral_code:undefined),
     isGuest: !!user?.is_guest,
   };
 }
@@ -499,12 +512,15 @@ export interface SaveInput {
 }
 
 /** Сохранение прогресса. Работает только по «билету», созданному loadDay. */
-export async function saveProgress(token: string | null, input: SaveInput): Promise<{ ok: boolean }> {
+export async function saveProgress(token: string | null, input: SaveInput): Promise<{ ok: boolean; conflict?:boolean }> {
   if (!isUuid(input.storyId) || !isUuid(input.dayId)) return { ok: false };
   const user = await resolveUser(token);
   if (!user) return { ok: false };
   const supabase = await db();
-  if (!await persistChoices(user.id, input)) return {ok:false};
+  const {data:run,error:runError}=await supabase.from("progresses").select("id,history,completed,checkpoint_revision,snapshot_version").eq("user_id",user.id).eq("story_id",input.storyId).eq("day_id",input.dayId).maybeSingle();
+  if(runError)return {ok:false};
+  const sanitized=sanitizeHistory(input.history);
+  if(!run||run.completed||(input.progressId&&input.progressId!==run.id)||!historyExtends(run.history||[],sanitized)||(run.snapshot_version&&input.version&&run.snapshot_version!==input.version))return {ok:false,conflict:true};
   const state: ProgressState = {};
   if (input.state?.pause_until && Number.isFinite(input.state.pause_until)) {
     // пауза не может быть дольше суток
@@ -516,7 +532,8 @@ export async function saveProgress(token: string | null, input: SaveInput): Prom
     .update({
       scene_id: input.sceneId ? String(input.sceneId).slice(0, 80) : null,
       flags: sanitizeFlags(input.flags),
-      history: sanitizeHistory(input.history),
+      history: sanitized,
+      checkpoint_revision: (run.checkpoint_revision||0)+1,
       state,
       snapshot_version: Number.isInteger(input.version) ? input.version : null,
     })
@@ -524,10 +541,11 @@ export async function saveProgress(token: string | null, input: SaveInput): Prom
     .eq("story_id", input.storyId)
     .eq("day_id", input.dayId)
     .eq("completed", false)
+    .eq("checkpoint_revision",run.checkpoint_revision||0)
     .select("id");
   const { data, error } = await (input.progressId ? query.eq("id", input.progressId) : query);
   if (error || !Array.isArray(data) || !data.length) return { ok: false };
-  return { ok: true };
+  return { ok: await persistChoices(user.id,input) };
 }
 
 async function persistChoices(userId: string, input: SaveInput): Promise<boolean> {
@@ -553,12 +571,16 @@ async function persistChoices(userId: string, input: SaveInput): Promise<boolean
 export async function completeDay(
   token: string | null,
   input: SaveInput & { ending?: string | null }
-): Promise<{ ok: boolean }> {
+): Promise<{ ok: boolean; conflict?:boolean }> {
   if (!isUuid(input.storyId) || !isUuid(input.dayId)) return { ok: false };
   const user = await resolveUser(token);
   if (!user) return { ok: false };
   const supabase = await db();
-  if (!await persistChoices(user.id, input)) return {ok:false};
+  const {data:run,error:runError}=await supabase.from("progresses").select("id,history,flags,completed,checkpoint_revision,snapshot_version").eq("user_id",user.id).eq("story_id",input.storyId).eq("day_id",input.dayId).maybeSingle();
+  if(runError)return {ok:false};
+  const sanitized=sanitizeHistory(input.history);
+  if(!run||(input.progressId&&input.progressId!==run.id)||!historyExtends(run.history||[],sanitized)||(run.snapshot_version&&input.version&&run.snapshot_version!==input.version))return {ok:false,conflict:true};
+  if(run.completed&&(!historyExtends(sanitized,run.history||[])||(input.ending||null)!==(run.flags?.__ending||null)))return {ok:false,conflict:true};
   const flags = sanitizeFlags(input.flags);
   if (input.ending) flags.__ending = String(input.ending).slice(0, 64);
 
@@ -567,7 +589,7 @@ export async function completeDay(
     .update({
       scene_id: null,
       flags,
-      history: sanitizeHistory(input.history),
+      history: sanitized,checkpoint_revision:(run.checkpoint_revision||0)+1,
       state: {},
       completed: true,
       completed_at: new Date().toISOString(),
@@ -578,24 +600,17 @@ export async function completeDay(
     .eq("story_id", input.storyId)
     .eq("day_id", input.dayId)
     .eq("completed", false)
+    .eq("checkpoint_revision",run.checkpoint_revision||0)
     .select("id");
   const { data, error } = await (input.progressId ? query.eq("id", input.progressId) : query);
 
   if (error) return { ok: false };
-  if (!Array.isArray(data) || data.length === 0) {
-    const check = supabase.from("progresses").select("completed").eq("user_id", user.id).eq("story_id", input.storyId).eq("day_id", input.dayId);
-    const { data: existing } = await (input.progressId ? check.eq("id", input.progressId) : check).maybeSingle();
-    if (!existing?.completed) return { ok: false };
-  }
+  if ((!Array.isArray(data)||!data.length)&&!run.completed)return {ok:false};
+  if(!await persistChoices(user.id,input))return {ok:false};
   try {await writeEvent(user.id, "chapter_finish", input.progressId || input.dayId, input.storyId, input.dayId);} catch {return {ok:false};}
   if (input.ending) {
     try {await writeEvent(user.id, "story_finish", input.progressId || input.dayId, input.storyId, input.dayId);} catch {return {ok:false};}
-    const meta = { ...(user.meta || {}) };
-    const endings = { ...(meta.endings || {}) };
-    const list = new Set(endings[input.storyId] || []);
-    list.add(String(input.ending).slice(0, 64));
-    endings[input.storyId] = [...list];
-    const { error: endingError } = await supabase.from("users").update({ meta: { ...meta, endings } }).eq("id", user.id);
+    const { error: endingError } = await supabase.rpc("record_story_ending",{p_user:user.id,p_story:input.storyId,p_ending:String(input.ending).slice(0,64)});
     if (endingError) return { ok: false };
   }
   return { ok: true };
@@ -661,8 +676,8 @@ export async function createInvoice(
 ): Promise<{ ok: true; link: string } | { ok: false; error: string }> {
   if (!isUuid(input.storyId)) return { ok: false, error: "Некорректная история" };
   const user = await resolveUser(token);
-  if (!user || user.is_guest) return { ok: false, error: "Покупки доступны в Telegram" };
-  if (!config.paymentsEnabled) return { ok: false, error: "Оплата временно недоступна" };
+  if (!user || user.is_guest || Number(user.telegram_id)<=0) return { ok: false, error: "Покупки доступны в Telegram" };
+  if (!config.paymentsEnabled || await sessionChannel(token)!=="telegram") return { ok: false, error: "Оплата Stars доступна только в Telegram" };
   if (input.product !== "skip_day" && input.product !== "season_pass") return { ok: false, error: "Неизвестный продукт" };
   const freeCtx = await loadAccessContext(user, input.storyId);
   if (freeCtx.free) return { ok: false, error: "Эта история для вас бесплатна" };
@@ -704,8 +719,35 @@ export async function createInvoice(
 /** Explicit reader choice, never sends marketing notifications automatically. */
 export async function setChapterNotifications(token: string | null, enabled: boolean, timezoneOffset: number): Promise<{ok:boolean}> {
   const user = await resolveUser(token);
-  if (!user || user.is_guest || typeof enabled !== "boolean" || !Number.isInteger(timezoneOffset) || Math.abs(timezoneOffset)>840) return {ok:false};
+  if (!user || user.is_guest || Number(user.telegram_id)<=0 || typeof enabled !== "boolean" || !Number.isInteger(timezoneOffset) || Math.abs(timezoneOffset)>840) return {ok:false};
   const client = await db();
-  const {error} = await client.from("users").update({meta:{...user.meta,notifications_enabled:enabled,notification_offset:timezoneOffset}}).eq("id",user.id);
-  return {ok:!error};
+  const {data,error} = await client.rpc("set_notification_pref",{p_user_id:user.id,p_key:"notifications_enabled",p_value:enabled,p_offset:timezoneOffset});
+  return {ok:!error&&data===true};
+}
+
+export async function createWebInvoice(token:string|null,input:{product:"skip_day"|"season_pass";storyId:string;dayNumber?:number}):Promise<{ok:true;url:string}|{ok:false;error:string}>{
+ const user=await resolveUser(token);
+ if(!user||user.is_guest||await sessionChannel(token)!=="web"||!webPaymentMode())return {ok:false,error:"Веб-оплата недоступна. Войдите в аккаунт через браузер."};
+ if(!isUuid(input.storyId)||!["skip_day","season_pass"].includes(input.product))return {ok:false,error:"Некорректный продукт."};
+ const client=await db();
+ const [identity,story]=await Promise.all([client.from("auth_identities").select("subject").eq("user_id",user.id).eq("provider","email").maybeSingle(),client.from("stories").select("title,status").eq("id",input.storyId).maybeSingle()]);
+ if(!identity.data?.subject)return {ok:false,error:"Сначала привяжите почту."};
+ if(story.data?.status!=="published")return {ok:false,error:"История недоступна."};
+ try{
+  const ctx=await loadAccessContext(user,input.storyId);
+  if(ctx.free)return {ok:false,error:"Эта история уже открыта."};
+  const base=webBasePrices();
+  let amount=0;
+  if(input.product==="skip_day"&&Number.isInteger(input.dayNumber)&&ctx.access.some(d=>d.dayNumber===input.dayNumber&&d.status==="waiting"&&d.skippable))amount=base.skip;
+  if(input.product==="season_pass")amount=seasonQuote(ctx.access,base.skip,base.cap).price;
+  if(!amount)return {ok:false,error:"Этот доступ уже открыт или не требуется."};
+  const order=await createRobokassaOrder({userId:user.id,storyId:input.storyId,product:input.product,dayNumber:input.product==="skip_day"?input.dayNumber!:null},amount,identity.data.subject,input.product==="skip_day"?`Глава ${input.dayNumber} — ${story.data.title}`:`История без ожидания — ${story.data.title}`);
+  await writeEvent(user.id,"invoice","robo:"+order.id,input.storyId).catch(()=>undefined);
+  return {ok:true,url:order.url};
+ }catch{return {ok:false,error:"Не удалось создать счёт. Попробуйте позже."};}
+}
+export async function getWebOrderStatus(token:string|null,id:number){
+ const user=await resolveUser(token);if(!user||!Number.isSafeInteger(id)||id<=0)return null;
+ const client=await db();const {data,error}=await client.from("web_payment_orders").select("status,story_id,amount_kopecks,mode").eq("id",id).eq("user_id",user.id).maybeSingle();
+ return error?null:data;
 }

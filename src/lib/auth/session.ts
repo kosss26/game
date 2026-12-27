@@ -1,10 +1,11 @@
 import "server-only";
 import crypto from "crypto";
-import { cookies } from "next/headers";
+import { cookies,headers } from "next/headers";
 import { db } from "@/lib/supabase/server";
 import { config } from "@/lib/config";
 import { verifyTelegramWebAppData, type TelegramUser } from "@/lib/telegram/verify";
 import { signToken, verifyToken } from "./token";
+import { resolveReferrer,awardVerifiedReferral } from "./referrals";
 import type { User } from "@/lib/types/database";
 
 export const SESSION_COOKIE = "pl_session";
@@ -12,25 +13,25 @@ export const ADMIN_COOKIE = "pl_admin";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 const ADMIN_TTL_MS = 1000 * 60 * 60 * 12;
 
-function cookieOptions(maxAgeMs: number) {
+function cookieOptions(maxAgeMs: number, embedded = false) {
   return {
     httpOnly: true,
     // Mini App открывается во фрейме web.telegram.org → нужен SameSite=None; Secure
     secure: config.isProduction,
-    sameSite: (config.isProduction ? "none" : "lax") as "none" | "lax",
+    sameSite: (config.isProduction && embedded ? "none" : "lax") as "none" | "lax",
     maxAge: Math.floor(maxAgeMs / 1000),
     path: "/",
   };
 }
 
-export function issueSessionToken(userId: string): string {
-  return signToken({ uid: userId, exp: Date.now() + SESSION_TTL_MS });
+export function issueSessionToken(userId: string, version=0, channel:"telegram"|"web"|"android"="web"): string {
+  return signToken({ uid:userId, ver:version, channel, exp: Date.now() + SESSION_TTL_MS });
 }
 
-async function setSessionCookie(token: string) {
+async function setSessionCookie(token: string, embedded=false) {
   try {
     const store = await cookies();
-    store.set(SESSION_COOKIE, token, cookieOptions(SESSION_TTL_MS));
+    store.set(SESSION_COOKIE, token, cookieOptions(SESSION_TTL_MS,embedded));
   } catch {
     // вызов вне server action / route handler — cookie не установить
   }
@@ -38,7 +39,8 @@ async function setSessionCookie(token: string) {
 
 async function getUserById(id: string): Promise<User | null> {
   const supabase = await db();
-  const { data } = await supabase.from("users").select("*").eq("id", id).maybeSingle();
+  const { data,error } = await supabase.from("users").select("*").eq("id", id).maybeSingle();
+  if(error)throw new Error("Session lookup failed");
   return (data as User) || null;
 }
 
@@ -47,16 +49,36 @@ async function getUserById(id: string): Promise<User | null> {
  * даже при заблокированных сторонних cookie), затем cookie.
  */
 export async function resolveUser(token?: string | null): Promise<User | null> {
-  const fromToken = verifyToken(token);
-  if (fromToken?.uid) return getUserById(fromToken.uid);
-  try {
-    const store = await cookies();
-    const payload = verifyToken(store.get(SESSION_COOKIE)?.value);
-    if (payload?.uid) return getUserById(payload.uid);
-  } catch {
-    // нет контекста запроса
-  }
-  return null;
+  const valid=async(raw?:string|null)=>{
+    const payload=verifyToken(raw);if(!payload?.uid)return null;
+    const user=await getUserById(payload.uid);
+    return user && (payload.ver||0)===(user.auth_version||0) ? user : null;
+  };
+  if(token) return valid(token);
+  const store=await cookies().catch(()=>null);
+  return valid(store?.get(SESSION_COOKIE)?.value);
+}
+
+export async function cookieSessionToken():Promise<string|null>{
+ const store=await cookies().catch(()=>null);return store?.get(SESSION_COOKIE)?.value||null;
+}
+export async function browserChannel():Promise<"web"|"android">{const h=await headers().catch(()=>null);return h?.get("user-agent")?.includes("PolnochAndroid/")?"android":"web";}
+export async function sessionChannel(token?:string|null):Promise<"web"|"telegram"|"android">{
+ if(await browserChannel()==="android")return "android";
+ const payload=verifyToken(token || await cookieSessionToken());return payload?.channel==="telegram"?"telegram":payload?.channel==="android"?"android":"web";
+}
+export async function establishUserSession(userId:string,channel:"web"|"telegram"|"android"):Promise<SignInResult|null>{
+ const user=await getUserById(userId);if(!user)return null;
+ const token=issueSessionToken(user.id,user.auth_version||0,channel);
+ await setSessionCookie(token,channel==="telegram");
+ return {token,user:publicUser(user),isAdmin:channel==="telegram"&&await isUserAdmin(user),isNew:false};
+}
+export async function revokeUserSessions(token:string|null):Promise<boolean>{
+ const user=await resolveUser(token);if(!user)return false;
+ const client=await db();
+ const {error}=await client.from("users").update({auth_version:(user.auth_version||0)+1}).eq("id",user.id);
+ if(error)return false;
+ const store=await cookies();store.delete(SESSION_COOKIE);store.delete(ADMIN_COOKIE);return true;
 }
 
 async function upsertTelegramUser(tg: TelegramUser, startParam?: string): Promise<{ user: User; isNew: boolean } | null> {
@@ -73,17 +95,11 @@ async function upsertTelegramUser(tg: TelegramUser, startParam?: string): Promis
   const { data: existing } = await supabase.from("users").select("*").eq("telegram_id", tg.id).maybeSingle();
   if (existing) {
     const { data } = await supabase.from("users").update({ ...profile, bot_blocked: false }).eq("id", existing.id).select().single();
+    await supabase.from("auth_identities").upsert({provider:"telegram",subject:String(tg.id),user_id:existing.id},{onConflict:"provider,subject",ignoreDuplicates:true});
     return { user: (data || existing) as User, isNew: false };
   }
 
-  // Реферальная ссылка: startapp=ref_<telegram_id>
-  let referredBy: string | null = null;
-  const ref = startParam?.match(/^ref_(\d{1,15})$/);
-  if (ref && Number(ref[1]) !== tg.id) {
-    const { data: referrer } = await supabase.from("users").select("id").eq("telegram_id", Number(ref[1])).maybeSingle();
-    referredBy = referrer?.id || null;
-  }
-
+  const referredBy=await resolveReferrer(startParam);
   const { data: created, error } = await supabase
     .from("users")
     .insert({ telegram_id: tg.id, ...profile, referred_by: referredBy })
@@ -97,8 +113,9 @@ async function upsertTelegramUser(tg: TelegramUser, startParam?: string): Promis
   }
 
   if (referredBy && config.referralBonus > 0) {
-    await supabase.rpc("grant_skip_credit", { p_user_id: referredBy, p_amount: config.referralBonus });
+    await awardVerifiedReferral(created.id);
   }
+  await supabase.from("auth_identities").upsert({provider:"telegram",subject:String(tg.id),user_id:created.id},{onConflict:"provider,subject",ignoreDuplicates:true});
   return { user: created as User, isNew: true };
 }
 
@@ -106,7 +123,7 @@ export interface SignInResult {
   token: string;
   user: {
     id: string;
-    telegram_id: number;
+    telegram_id: number | null;
     first_name: string;
     username: string | null;
     photo_url: string | null;
@@ -134,8 +151,8 @@ export async function signInWithInitData(initData: string): Promise<SignInResult
   if (!data?.user) return null;
   const res = await upsertTelegramUser(data.user, data.start_param);
   if (!res) return null;
-  const token = issueSessionToken(res.user.id);
-  await setSessionCookie(token);
+  const token = issueSessionToken(res.user.id,res.user.auth_version||0,"telegram");
+  await setSessionCookie(token,true);
   return { token, user: publicUser(res.user), isAdmin: await isUserAdmin(res.user), isNew: res.isNew };
 }
 
@@ -144,25 +161,24 @@ export async function signInWithToken(token: string): Promise<SignInResult | nul
   const payload = verifyToken(token);
   if (!payload?.uid) return null;
   const user = await getUserById(payload.uid);
-  if (!user) return null;
-  const fresh = issueSessionToken(user.id);
-  await setSessionCookie(fresh);
-  return { token: fresh, user: publicUser(user), isAdmin: await isUserAdmin(user), isNew: false };
+  if (!user || (payload.ver||0)!==(user.auth_version||0)) return null;
+  return establishUserSession(user.id,await browserChannel());
 }
 
 /** Гость (браузер вне Telegram). Отрицательный telegram_id не пересекается с реальными. */
-export async function signInGuest(): Promise<SignInResult | null> {
+export async function signInGuest(ref?:string|null): Promise<SignInResult | null> {
   if (!config.allowWebGuests) return null;
   const supabase = await db();
-  const guestId = -(crypto.randomInt(1, 2 ** 47));
+
+  const referredBy=await resolveReferrer(ref);
   const { data, error } = await supabase
     .from("users")
-    .insert({ telegram_id: guestId, first_name: "Гость", is_guest: true })
+    .insert({ telegram_id: null, first_name: "Гость", is_guest: true,referred_by:referredBy })
     .select()
     .single();
   if (error || !data) return null;
   const user = data as User;
-  const token = issueSessionToken(user.id);
+  const token = issueSessionToken(user.id,user.auth_version||0,await browserChannel());
   await setSessionCookie(token);
   return { token, user: publicUser(user), isAdmin: false, isNew: true };
 }
@@ -186,7 +202,9 @@ export async function hasAdminAccess(): Promise<boolean> {
   }
   // Локальная демо-база в режиме разработки — админка открыта
   if (!config.isProduction && process.env.ADMIN_DEV_OPEN !== "false" && !config.adminPassword) return true;
-  const user = await resolveUser();
+  const token=await cookieSessionToken();
+  if(verifyToken(token)?.channel!=="telegram")return false;
+  const user = await resolveUser(token);
   return isUserAdmin(user);
 }
 

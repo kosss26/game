@@ -79,6 +79,7 @@ export default async function InvitationPage({ params }: Props) {
         <a href={miniAppLink(code)} className="invitation-open">
           Открыть истории в Telegram <span aria-hidden="true">↗</span>
         </a>
+        <a href={`/?ref=${encodeURIComponent(code)}`} className="btn-secondary mt-3 w-full">Играть в браузере</a>
         <span className="invitation-note">
           Сохраняй прогресс и возвращайся, когда захочешь
         </span>

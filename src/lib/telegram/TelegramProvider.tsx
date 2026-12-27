@@ -56,7 +56,7 @@ export interface Session {
   token: string;
   user: {
     id: string;
-    telegram_id: number;
+    telegram_id: number | null;
     first_name: string;
     username: string | null;
     photo_url: string | null;
@@ -76,6 +76,7 @@ interface AppContextValue {
   token: string | null;
   authError: boolean;
   retryAuth: () => void;
+  replaceSession: (value:Session|null)=>void;
   haptic: (kind: HapticStyle | "success" | "error" | "warning" | "select") => void;
   textSize: "normal" | "large" | "larger";
   setTextSize: (value: "normal" | "large" | "larger") => void;
@@ -207,7 +208,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       }
 
       const res = await withTimeout(
-        signIn({ initData: inTelegram ? tg?.initData : null, token: safeGet(TOKEN_KEY), source: new URLSearchParams(location.search).get("utm_source") || (inTelegram ? "telegram" : "web") }),
+        signIn({ initData: inTelegram ? tg?.initData : null, token: safeGet(TOKEN_KEY), ref:new URLSearchParams(location.search).get("ref"), source: new URLSearchParams(location.search).get("utm_source") || (inTelegram ? "telegram" : "web") }),
         15_000,
       ).catch(() => null);
       if (cancelled) return;
@@ -233,6 +234,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const replaceSession = useCallback((value:Session|null)=>{safeSet(TOKEN_KEY,value?.token||null);setSession(value);if(!value)window.location.reload();},[]);
   const haptic = useCallback<AppContextValue["haptic"]>(
     kind => {
       const h = webApp?.HapticFeedback;
@@ -297,6 +299,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       session,
       token: session?.token ?? null,
       authError,
+      replaceSession,
       retryAuth: () => {
         // Next.js serializes server actions. Reload also releases a stalled queue.
         window.location.reload();
@@ -311,7 +314,7 @@ export function TelegramProvider({ children }: { children: React.ReactNode }) {
       openInvoice,
       share,
     }),
-    [webApp, ready, session, authError, haptic, textSize, setTextSize, reducedMotion, setReducedMotion, speed, setSpeed, timers, setTimers, confirm, openInvoice, share]
+    [webApp, ready, session, authError, replaceSession, haptic, textSize, setTextSize, reducedMotion, setReducedMotion, speed, setSpeed, timers, setTimers, confirm, openInvoice, share]
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

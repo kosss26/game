@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { getProfile, setChapterNotifications, type ProfileStory, type ProfileView } from "@/lib/actions/player";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
 import { useApp, useBackButton, type Speed } from "@/lib/telegram/TelegramProvider";
+import { PlatformPanel } from "@/components/ui/PlatformPanel";
+import { AccountPanel } from "@/components/ui/AccountPanel";
 import { ReadingControls } from "@/components/chat/ReadingControls";
 import { CoverArt } from "@/components/ui/CoverArt";
 import { Icon } from "@/components/ui/Icon";
@@ -50,11 +52,12 @@ export function ProfileScreen() {
       <div className="library-content">
         <div className="library-profile-identity"><LibraryAvatar large name={name} photo={view.photo} /><div><h1>{name}</h1><p>У каждой истории — твой финал</p></div></div>
         <div className="library-stats" aria-label="Ваша статистика"><Stat value={view.stats.started} label="Начато" /><Stat value={view.stats.finished} label="Пройдено" /><Stat value={view.stats.endings} label="Концовки" /></div>
+        <AccountPanel/><PlatformPanel/>
         <section className="library-reading" aria-labelledby="reading-heading">
           <h2 id="reading-heading" className="library-section-title">Настройки чтения</h2>
           <div className="library-settings library-panel">
             <ReadingControls />
-            {!view.isGuest && <div className="library-timer-setting"><div><h3 id="notice-label">Новые главы</h3><p>Уведомления в Telegram, кроме 22:00–09:00</p></div><button type="button" role="switch" aria-checked={!!view.notificationsEnabled} aria-labelledby="notice-label" disabled={noticeBusy} className={`library-switch${view.notificationsEnabled?" is-on":""}`} onClick={async()=>{setNoticeBusy(true);try {const result=await setChapterNotifications(token,!view.notificationsEnabled,new Date().getTimezoneOffset());if(result.ok)load()} finally{setNoticeBusy(false)}}}><span/></button></div>}
+            {!view.isGuest && Number(session?.user.telegram_id)>0 && <div className="library-timer-setting"><div><h3 id="notice-label">Новые главы</h3><p>Уведомления в Telegram, кроме 22:00–09:00</p></div><button type="button" role="switch" aria-checked={!!view.notificationsEnabled} aria-labelledby="notice-label" disabled={noticeBusy} className={`library-switch${view.notificationsEnabled?" is-on":""}`} onClick={async()=>{setNoticeBusy(true);try {const result=await setChapterNotifications(token,!view.notificationsEnabled,new Date().getTimezoneOffset());if(result.ok)load()} finally{setNoticeBusy(false)}}}><span/></button></div>}
             <h3 id="speed-label">Скорость переписки</h3>
             <div className="library-speed" role="group" aria-labelledby="speed-label" aria-describedby="speed-hint">
               {SPEEDS.map(option => <button key={option.id} type="button" aria-pressed={speed === option.id} onClick={() => { haptic("select"); setSpeed(option.id); }} className={speed === option.id ? "is-selected" : ""}>{option.title}</button>)}
@@ -72,7 +75,7 @@ export function ProfileScreen() {
           {!view.freeAccess && <p className="library-referral-copy">За друга — {view.referralBonus} {plural(view.referralBonus, "пропуск ожидания", "пропуска ожидания", "пропусков ожидания")}. Доступно: {view.credits}.</p>}
           {view.invited > 0 && <p className="library-referral-copy">С вами уже {view.invited} {plural(view.invited, "друг", "друга", "друзей")}</p>}
         </section>}
-        <footer className="library-legal"><Link href="/legal">Условия и конфиденциальность</Link>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}</footer>
+        <footer className="library-legal"><Link href="/support">Поддержка</Link><span> · </span><Link href="/legal">Условия и конфиденциальность</Link>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}</footer>
       </div>
       <LibraryNav active="profile" />
     </main>

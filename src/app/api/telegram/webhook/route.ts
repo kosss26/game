@@ -8,6 +8,7 @@ import { approvePaymentOrder, acceptPayment } from "@/lib/game/purchases";
 
 import { welcomeMessage, HELP_MESSAGE } from "@/lib/telegram/messages";
 import { promptSupport, deliverSupport, answerSupport, supportReplyKind, type SupportReply } from "@/lib/telegram/support";
+import { resolveReferrer,awardVerifiedReferral } from "@/lib/auth/referrals";
 import { plural } from "@/lib/utils/plural";
 
 export const dynamic = "force-dynamic";
@@ -51,22 +52,16 @@ async function ensureUser(from: TgUser, refParam?: string) {
     await supabase.from("users").update({ bot_blocked: false }).eq("id", existing.id);
     return;
   }
-  let referredBy: string | null = null;
-  const ref = refParam?.match(/^ref_(\d{1,15})$/);
-  if (ref && Number(ref[1]) !== from.id) {
-    const { data: referrer } = await supabase.from("users").select("id").eq("telegram_id", Number(ref[1])).maybeSingle();
-    referredBy = referrer?.id || null;
-  }
-  const { error } = await supabase.from("users").insert({
+  const referredBy=await resolveReferrer(refParam);
+  const { data: created, error } = await supabase.from("users").insert({
     telegram_id: from.id,
     first_name: from.first_name.slice(0, 128),
     last_name: from.last_name?.slice(0, 128) || null,
     username: from.username?.slice(0, 64) || null,
     language_code: from.language_code?.slice(0, 8) || null,
     referred_by: referredBy,
-  });
-  if (!error && referredBy && config.referralBonus > 0) {
-    await supabase.rpc("grant_skip_credit", { p_user_id: referredBy, p_amount: config.referralBonus });
+  }).select("id").single();
+  if (!error && created && referredBy && config.referralBonus > 0 && await awardVerifiedReferral(created.id)) {
     const { data: referrer } = await supabase.from("users").select("telegram_id").eq("id", referredBy).maybeSingle();
     if (referrer && Number(referrer.telegram_id) > 0) {
       await sendMessage(

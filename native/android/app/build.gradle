@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+def suppliedOrigin = providers.gradleProperty('POLNOCH_ORIGIN').orElse('').get()
+def parsed = new URI(suppliedOrigin)
+if (parsed.scheme != 'https' || !parsed.host || parsed.userInfo || parsed.rawQuery || parsed.rawFragment || !(parsed.path in ['', '/'])) {
+    throw new GradleException('Specify -PPOLNOCH_ORIGIN=https://your-verified-domain (HTTPS origin only)')
+}
+def origin = suppliedOrigin.replaceAll('/+$', '')
+android {
+    namespace 'ru.polnoch.stories'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ru.polnoch.stories'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0-beta'
+        buildConfigField 'String', 'POLNOCH_ORIGIN', '"' + origin + '"'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { assets.srcDirs += layout.buildDirectory.dir("generated/polnochAssets").get().asFile } }
+}
+tasks.register('copyOfflineShelf', Copy) {
+    from('../../../public/story-covers') { include '*-320.webp' }
+    from('../../../content/stories') { include '*/story.json' }
+    into layout.buildDirectory.dir("generated/polnochAssets")
+}
+tasks.named('preBuild').configure { dependsOn 'copyOfflineShelf' }

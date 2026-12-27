@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -13,6 +14,7 @@ import { isActionChoice, stripAction } from "@/lib/engine/runtime";
 import { Icon } from "@/components/ui/Icon";
 import { Countdown } from "@/components/ui/Countdown";
 import { CoverArt } from "@/components/ui/CoverArt";
+import { formatPrice } from "@/lib/game/access-summary";
 import { useUnlock } from "./useUnlock";
 import { createEndingComparison, storyInvitationLink } from "@/lib/actions/comparisons";
 import { makeEndingCard } from "@/lib/game/ending-card";
@@ -155,6 +157,7 @@ export function DayComplete(p: Props) {
           </section>
         )}
 
+        {view?.isGuest&&<div className="card mt-6 p-4"><h2 className="font-display text-lg">Сохраните свою историю</h2><p className="text-sm text-muted mt-2">Привяжите почту, чтобы продолжить на другом устройстве и не потерять прогресс.</p><Link className="btn-secondary mt-3 w-full" href="/profile">Сохранить прогресс</Link></div>}
         <button className="btn-secondary mt-6 w-full" onClick={()=>setJournal(true)}><Icon name="book" size={18}/>Журнал истории</button>
         {journal&&<JournalPanel storyId={p.storyId} throughDay={p.dayNumber} onClose={()=>setJournal(false)}/>}
 
@@ -324,16 +327,17 @@ function NextDay({
               </button>
             ) : view.paymentsEnabled ? (
               <button className="btn-primary w-full" disabled={busy} onClick={onBuy}>
-                <Icon name="bolt" size={18} /> Не ждать · {view.prices.skipDay} ⭐
+                <Icon name="bolt" size={18} /> Не ждать · {formatPrice(view.prices.skipDay,view.currency)}
               </button>
             ) : null}
             {view.paymentsEnabled && !view.hasPass && view.prices.seasonPass > 0 && (
               <button className="btn-secondary w-full" disabled={busy} onClick={onPass}>
-                Вся история без ожидания · {view.prices.seasonPass} ⭐
+                Вся история без ожидания · {formatPrice(view.prices.seasonPass,view.currency)}
               </button>
             )}
           </div>
-          {!view.isGuest && <button className="btn-secondary mt-3 w-full" disabled={view.notificationsEnabled || busy} onClick={onNotify}>{view.notificationsEnabled ? "Напоминания включены" : "Напомнить мне"}</button>}
+          {view.currency==="RUB"&&<Link className="btn-secondary mt-3 w-full" href="/profile">Настроить напоминания</Link>}
+          {view.currency==="XTR"&&!view.isGuest && <button className="btn-secondary mt-3 w-full" disabled={view.notificationsEnabled || busy} onClick={onNotify}>{view.notificationsEnabled ? "Напоминания включены" : "Напомнить мне"}</button>}
         </>
       )}
 

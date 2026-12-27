@@ -14,6 +14,7 @@ import { JournalPanel } from "@/components/journal/JournalPanel";
 import { dismissPhoto } from "@/lib/utils/modal-scroll";
 import { Sheet } from "@/components/ui/Sheet";
 import { ReadingControls } from "./ReadingControls";
+import { historyExtends } from "@/lib/game/history-prefix";
 import { SaveQueue } from "@/lib/game/save-queue";
 import { Avatar } from "@/components/ui/Avatar";
 import { Icon } from "@/components/ui/Icon";
@@ -78,12 +79,13 @@ export function ChatPlayer(props: ChatPlayerProps) {
     if (!checkpointKey || props.initial?.completed) return props.initial;
     try {
       const local = JSON.parse(localStorage.getItem(checkpointKey) || "null");
-      if (local && Array.isArray(local.history) && local.history.length >= (props.initial?.history.length || 0)
+      if (local && Array.isArray(local.history) && historyExtends(props.initial?.history||[],local.history)
         && local.flags && (local.pointer === null || snapshot.scenes.some(s => s.id === local.pointer))) return local as NonNullable<ChatPlayerProps["initial"]>;
     } catch { /* storage may be unavailable */ }
     return props.initial;
   });
   const [saveFailed, setSaveFailed] = useState(false);
+  const [conflict,setConflict]=useState(false);
   const rt = useMemo(() => buildRuntime(snapshot), [snapshot]);
 
   const defaultCharacter = useMemo(() => {
@@ -161,7 +163,9 @@ export function ChatPlayer(props: ChatPlayerProps) {
   const [queue] = useState(() => new SaveQueue<Checkpoint>(async value => {
     const input = { progressId: props.progressId, storyId, dayId, sceneId: value.pointer, flags: value.flags, history: value.history, state: value.state, version, ending: value.ending };
     const result = value.completed ? await completeDay(token, input) : await saveProgress(token, input);
+    if(result.conflict)setConflict(true);
     if (result.ok) {
+      setConflict(false);
       if (value.completed) setEndReady(true);
       try { if (checkpointKey && localStorage.getItem(checkpointKey) === JSON.stringify(value)) localStorage.removeItem(checkpointKey); } catch {}
     }
@@ -644,7 +648,7 @@ export function ChatPlayer(props: ChatPlayerProps) {
 
   return (
     <div className="chat-bg play-chat px-safe relative flex h-[100dvh] flex-col overflow-hidden" style={{"--story-glow": /^#[0-9a-f]{6}$/i.test(props.storyMeta?.accent || "") ? props.storyMeta?.accent : "#8b69c8"} as React.CSSProperties}>
-      {saveFailed && <div role="alert" className="relative z-30 bg-raised px-4 py-3 text-sm text-fg">Не удалось сохранить прогресс. Проверьте связь. <button className="underline" onClick={() => void queue.flush()}>Повторить</button></div>}
+      {saveFailed && <div role="alert" className="relative z-30 bg-raised px-4 py-3 text-sm text-fg">{conflict?<><p>История уже продолжилась на другом устройстве. Серверное сохранение не перезаписано.</p><button className="underline" onClick={async()=>{if(!await confirm("Открыть последнее серверное сохранение? Несовпадающий локальный вариант будет заменён."))return;try{if(checkpointKey)localStorage.removeItem(checkpointKey)}catch{}location.reload()}}>Продолжить с серверного сохранения</button></>:<>Не удалось сохранить прогресс. Проверьте связь. <button className="underline" onClick={() => void queue.flush()}>Повторить</button></>}</div>}
       {/* Шапка */}
       <header className="glass relative z-20 border-b border-white/[0.06] pt-safe">
         <div className="flex h-14 items-center gap-2 px-2">

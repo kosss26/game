@@ -46,11 +46,11 @@ export async function approvePaymentOrder(raw: string, telegramId: number, curre
     supabase.from("stories").select("status,meta").eq("id",order.story_id).maybeSingle(),
     supabase.from("days").select("*").eq("story_id",order.story_id),
     supabase.from("progresses").select("day_id,completed,completed_at").eq("story_id",order.story_id).eq("user_id",order.user_id),
-    supabase.from("purchases").select("product,day_number").eq("user_id",order.user_id).eq("story_id",order.story_id)
+    supabase.from("purchases").select("product,day_number,source").eq("user_id",order.user_id).eq("story_id",order.story_id)
   ]);
   if (story.error || days.error || progress.error || existing.error) throw new Error("Access lookup failed");
   if (story.data?.status !== "published" || story.data?.meta?.free) return false;
-  const access = computeAccess({days:days.data||[],progresses:progress.data||[],purchases:existing.data||[],now:Date.now(),defaultWaitHours:config.defaultWaitHours});
+  const access = computeAccess({days:days.data||[],progresses:progress.data||[],purchases:(existing.data||[]).filter(p=>p.source!=="robokassa_test"||process.env.POLNOCH_STAGING==="true"),now:Date.now(),defaultWaitHours:config.defaultWaitHours});
   if (order.product === "skip_day" && !access.some(d=>d.dayNumber===order.day_number && d.status==="waiting" && d.skippable)) return false;
   if (order.product === "season_pass") {
     const quote=seasonQuote(access,config.prices.skipDay,config.prices.seasonPass);

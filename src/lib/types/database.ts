@@ -285,7 +285,9 @@ export interface SnapshotChoice {
 
 export interface User {
   id: string;
-  telegram_id: number;
+  telegram_id: number | null;
+  auth_version?: number;
+  referral_code?: string;
   first_name: string;
   last_name: string | null;
   username: string | null;
@@ -298,6 +300,8 @@ export interface User {
   meta?: {
     endings?: Record<string, string[]>;
     notifications_enabled?: boolean;
+    web_push_enabled?: boolean;
+    email_notifications_enabled?: boolean;
     notification_offset?: number;
     /** Бесплатный доступ ко всем историям, выданный в студии */
     free_access?: boolean;
@@ -316,7 +320,8 @@ export interface Purchase {
   product: PurchaseProduct;
   day_number: number | null;
   stars: number;
-  source: "stars" | "credit" | "gift";
+  source: "stars" | "credit" | "gift" | "robokassa" | "robokassa_test";
+  rubles_kopecks?: number;
   telegram_charge_id: string | null;
   created_at: string;
 }

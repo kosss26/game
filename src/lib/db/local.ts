@@ -24,14 +24,23 @@ interface Result<T = any> {
 const FILE = path.join(process.cwd(), ".data", "local-db.json");
 
 const DEFAULTS: Record<string, () => Row> = {
-  users: () => ({ last_name: null, username: null, photo_url: null, language_code: null, is_guest: false, referred_by: null, skip_credits: 0, bot_blocked: false, meta: {}, last_seen_at: now() }),
+  users: () => ({ auth_version:0, referral_code:crypto.randomUUID(),last_name: null, username: null, photo_url: null, language_code: null, is_guest: false, referred_by: null, skip_credits: 0, bot_blocked: false, meta: {}, last_seen_at: now() }),
   admin_users: () => ({}),
+  auth_identities: () => ({}),
+  referral_rewards:()=>({}),
+  push_subscriptions:()=>({enabled:true}),
+  web_support_requests:()=>({status:"open"}),
+  email_codes:()=>({}),
+  payment_orders:()=>({}),
+  payment_receipts:()=>({}),
+  web_payment_orders:()=>({}),
+  web_payment_receipts:()=>({}),
   stories: () => ({ slug: null, description: null, cover_style: "noir", status: "draft", sort_order: 0, meta: {} }),
   days: () => ({ unlock_at: null, estimated_minutes: null, status: "draft", meta: {} }),
   scenes: () => ({ speaker: null, text: null, meta: {}, next_scene_id: null, tag: null }),
   choices: () => ({ goto_tag: null, goto_scene_id: null, set_flags: {}, condition: null, sort_index: 0 }),
   snapshots: () => ({ published_at: now() }),
-  progresses: () => ({ scene_id: null, flags: {}, history: [], state: {}, snapshot_version: null, completed: false, completed_at: null, notified_at: null, notify_attempt_at: now() }),
+  progresses: () => ({checkpoint_revision:0, scene_id: null, flags: {}, history: [], state: {}, snapshot_version: null, completed: false, completed_at: null, notified_at: null, notify_attempt_at: now() }),
   choice_events: () => ({}),
   product_events: () => ({}),
   ending_shares: () => ({}),
@@ -43,6 +52,7 @@ const DEFAULTS: Record<string, () => Row> = {
 const UNIQUE: Record<string, string[][]> = {
   users: [["telegram_id"]],
   admin_users: [["user_id"]],
+  auth_identities:[["provider","subject"],["user_id","provider"]],
   stories: [["slug"]],
   days: [["story_id", "day_number"]],
   snapshots: [["day_id", "version"]],
@@ -56,7 +66,7 @@ const UNIQUE: Record<string, string[][]> = {
 
 /** Каскадное удаление: таблица → [дочерняя таблица, внешний ключ] */
 const CASCADE: Record<string, Array<[string, string]>> = {
-  users: [["admin_users", "user_id"], ["progresses", "user_id"], ["choice_events", "user_id"], ["purchases", "user_id"], ["product_events", "user_id"], ["ending_shares", "user_id"]],
+  users: [["admin_users", "user_id"],["auth_identities","user_id"], ["progresses", "user_id"], ["choice_events", "user_id"], ["purchases", "user_id"], ["product_events", "user_id"], ["ending_shares", "user_id"]],
   stories: [["days", "story_id"], ["progresses", "story_id"], ["choice_events", "story_id"], ["purchases", "story_id"]],
   days: [["scenes", "day_id"], ["snapshots", "day_id"], ["progresses", "day_id"], ["choice_events", "day_id"]],
   scenes: [["choices", "scene_id"]],
@@ -369,6 +379,10 @@ function rpc(name: string, args: Record<string, any>): Promise<Result> {
     for (const e of db.choice_events) if (e.scene_id === args.p_scene_id) counts.set(e.choice_id, (counts.get(e.choice_id) || 0) + 1);
     return Promise.resolve({ data: [...counts].map(([choice_id, count]) => ({ choice_id, count })), error: null });
   }
+  if(name==="reserve_support_request"){const id=crypto.randomUUID();db.web_support_requests.push({id,user_id:args.p_user_id,kind:args.p_kind,message:args.p_message,status:"open",created_at:now()});persist();return Promise.resolve({data:id,error:null});}
+  if(name==="record_story_ending"){const u=db.users.find(x=>x.id===args.p_user);if(!u)return Promise.resolve({data:false,error:null});const endings={...u.meta?.endings};endings[args.p_story]=[...new Set([...(endings[args.p_story]||[]),args.p_ending])];u.meta={...u.meta,endings};persist();return Promise.resolve({data:true,error:null});}
+  if(name==="set_notification_pref"){const u=db.users.find(x=>x.id===args.p_user_id&&!x.is_guest);if(!u)return Promise.resolve({data:false,error:null});u.meta={...u.meta,[args.p_key]:args.p_value,notification_offset:args.p_offset};persist();return Promise.resolve({data:true,error:null});}
+  if(name==="grant_verified_referral"){const u=db.users.find(x=>x.id===args.p_user_id&&!x.is_guest);const ref=db.users.find(x=>x.id===u?.referred_by&&!x.is_guest&&x.id!==u?.id);if(!u||!ref||db.referral_rewards.some(x=>x.referred_user_id===u.id)||args.p_amount<=0)return Promise.resolve({data:false,error:null});db.referral_rewards.push({referred_user_id:u.id,referrer_id:ref.id});ref.skip_credits+=args.p_amount;persist();return Promise.resolve({data:true,error:null});}
   if (name === "claim_chapter_notice") {
     const row=db.progresses.find(p=>p.id===args.p_progress_id&&p.completed&&!p.notified_at&&(!p.notify_attempt_at||Date.parse(p.notify_attempt_at)<=Date.now()));
     if(!row)return Promise.resolve({data:false,error:null});

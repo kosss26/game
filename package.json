@@ -15,23 +15,29 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run test:worker",
     "test:worker": "node --test deploy/cloudflare-relay.test.mjs",
     "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
-    "test:db": "node scripts/payment-db-test.mjs"
+    "test:db": "node scripts/payment-db-test.mjs",
+    "test:account-db": "node scripts/account-db-test.mjs",
+    "test:web-pay-db": "node scripts/web-payment-db-test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.0",
     "next": "^15.1.0",
+    "nodemailer": "^11.4.1",
     "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
     "@types/jest": "^29.5.0",
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.4.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "^15.1.0",

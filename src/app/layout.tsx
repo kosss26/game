@@ -4,6 +4,7 @@ import "./globals.css";
 import "./mobile-polish.css";
 import { TelegramProvider } from "@/lib/telegram/TelegramProvider";
 import { STARTUP_BOOTSTRAP_SRC } from "@/lib/telegram/startup-bootstrap";
+import { RegisterWebApp } from "@/components/ui/PlatformPanel";
 import { StartupRecovery } from "@/components/ui/StartupRecovery";
 import { ErrorReporter } from "@/components/ui/ErrorReporter";
 
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
   description:
     "Интерактивные истории, которые происходят в чате. Ваши ответы меняют ход событий и финал.",
   robots: { index: false },
+  manifest:"/manifest.webmanifest",
+  icons:{icon:"/icons/polnoch-192.png",apple:"/icons/polnoch-180.png"},
+  appleWebApp:{capable:true,statusBarStyle:"black-translucent",title:"Полночь"},
 };
 
 export const viewport: Viewport = {
@@ -38,7 +42,7 @@ export default function RootLayout({
           src="/vendor/telegram-web-app.124bdff7.js"
           strategy="afterInteractive"
         />
-        <TelegramProvider>{children}</TelegramProvider>
+        <TelegramProvider><RegisterWebApp/>{children}</TelegramProvider>
       </body>
     </html>
   );

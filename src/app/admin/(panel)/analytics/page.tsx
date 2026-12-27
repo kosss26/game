@@ -1,4 +1,5 @@
-import { getAnalytics, getRecentErrors, getProductAnalytics, getPaymentReview } from "@/lib/actions/admin";
+import { getWebSupportQueue,replyWebSupport } from "@/lib/actions/web-support";
+import { getAnalytics, getRecentErrors, getProductAnalytics, getPaymentReview,getWebPaymentReview } from "@/lib/actions/admin";
 import {
   StudioHeading,
   StudioStat,
@@ -6,7 +7,7 @@ import {
 } from "@/components/admin/StudioUI";
 export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
-  const [a, errors, product, review] = await Promise.all([getAnalytics(), getRecentErrors(), getProductAnalytics(), getPaymentReview()]);
+  const [a, errors, product, review,webReview,support] = await Promise.all([getAnalytics(), getRecentErrors(), getProductAnalytics(), getPaymentReview(),getWebPaymentReview(),getWebSupportQueue()]);
   const stageLabels:Record<string,string>={open:"Открыли",story_view:"Открыли историю",chapter_start:"Начали главу",first_choice:"Сделали выбор",chapter_finish:"Завершили главу",story_finish:"Завершили историю",waiting:"Увидели ожидание",invoice:"Создали счёт",share:"Поделились"};
   return (
     <div className="studio-page">
@@ -25,12 +26,15 @@ export default async function AnalyticsPage() {
           <h2>Источники первого открытия</h2>
           <ul>{product.sources.map(s=><li key={s.source}><strong>{s.source}</strong> · {s.readers} читателей · {s.buyers} покупали</li>)}</ul>
           <h2>Поступления по историям</h2>
-          <ul>{product.storyRevenue.map(s=><li key={s.title}><strong>{s.title}</strong> · {s.purchases} покупок · {s.stars} ⭐</li>)}</ul>
+          <ul>{product.storyRevenue.map(s=><li key={s.title}><strong>{s.title}</strong> · {s.purchases} покупок · {s.stars} ⭐ · {(s.rubles_kopecks||0)/100} ₽</li>)}</ul>
           <h2>Платежи, требующие проверки: {product.paymentReview}</h2>
           {product.paymentReview>0 && <><p>Сверьте журнал payment_receipts с Telegram Stars и обработайте /paysupport. Не просите игрока платить повторно.</p><details><summary>Последние обращения (только студия)</summary><ul>{review.map(r=><li key={r.charge_id}>{new Date(r.created_at).toLocaleString("ru-RU")} · {r.stars} {r.currency} · Telegram {r.telegram_id}<br/><code>{r.charge_id}</code></li>)}</ul></details></>}
         </>}
       </section>
+      {support.length>0&&<section className="studio-errors"><h2>Веб-поддержка · {support.length}</h2><ul>{support.map(r=><li key={r.id}><strong>{r.kind}</strong> · {r.id}<p>{r.message}</p><small>Пользователь: {r.user_id}</small><form action={replyWebSupport}><input type="hidden" name="id" value={r.id}/><textarea name="reply" required minLength={2} maxLength={2000} placeholder="Ответ читателю" rows={3}/><button type="submit">Ответить и закрыть</button></form></li>)}</ul></section>}
+      {webReview.length>0&&<section className="studio-errors"><h2>Веб-платежи на проверке</h2><ul>{webReview.map(r=><li key={r.order_id+":"+r.mode}>Заказ №{r.order_id} · {r.amount_kopecks/100} ₽ · {r.mode}</li>)}</ul></section>}
       <div className="studio-stats">
+        <StudioStat label="Веб-покупки" value={`${a.rublesKopecks/100} ₽`} hint={`${a.webPurchases} покупок (без тестов)`}/>
         <StudioStat
           label="Игроков"
           value={a.users - a.guests}

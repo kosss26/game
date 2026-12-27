@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { createInvoice, getStoryView, redeemSkipCredit } from "@/lib/actions/player";
+import { createInvoice, createWebInvoice, getStoryView, redeemSkipCredit } from "@/lib/actions/player";
 import { useApp } from "@/lib/telegram/TelegramProvider";
 
 /** Пропуск ожидания: бесплатный пропуск или оплата Stars, с ожиданием подтверждения webhook */
 export function useUnlock(storyId: string, onDone: () => void) {
-  const { token, openInvoice, haptic } = useApp();
+  const { token, openInvoice, haptic,isTelegram } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +41,7 @@ export function useUnlock(storyId: string, onDone: () => void) {
       setBusy(true);
       setError(null);
       try {
+        if(!isTelegram){const web=await createWebInvoice(token,{product,storyId,dayNumber});if(!web.ok){setError(web.error);return;}location.assign(web.url);return;}
         const inv = await createInvoice(token, { product, storyId, dayNumber });
         if (!inv.ok) {
           setError(inv.error);
@@ -66,7 +67,7 @@ export function useUnlock(storyId: string, onDone: () => void) {
         setBusy(false);
       }
     },
-    [token, storyId, openInvoice, waitForAccess, haptic, onDone]
+    [token, storyId, openInvoice, waitForAccess, haptic, onDone,isTelegram]
   );
 
   return { busy, error, spendCredit, buy };

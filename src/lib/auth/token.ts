@@ -5,6 +5,9 @@ import { sessionSecret } from "@/lib/config";
 export interface TokenPayload {
   /** user id */
   uid?: string;
+  /** Transport context; legacy tokens remain valid at version zero. */
+  channel?: "telegram" | "web" | "android";
+  ver?: number;
   /** признак админ-сессии по паролю */
   adm?: boolean;
   /** срок действия, ms epoch */
@@ -21,8 +24,8 @@ export function signToken(payload: TokenPayload): string {
 
 export function verifyToken(token: string | null | undefined): TokenPayload | null {
   if (!token || typeof token !== "string" || token.length > 2048) return null;
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
+  const [body, sig, extra] = token.split(".");
+  if (!body || !sig || extra !== undefined) return null;
   const expected = crypto.createHmac("sha256", sessionSecret()).update(body).digest();
   let given: Buffer;
   try {

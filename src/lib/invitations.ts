@@ -14,7 +14,7 @@ const INVITE_MEDIA_ROOT =
   "https://raw.githubusercontent.com/kosss26/game/2f8979cdba8c67e38e805e3653514d21ef5c1235/public";
 export const INVITE_PUBLIC_IMAGE = `${INVITE_MEDIA_ROOT}${INVITE_IMAGE}`;
 export const INVITE_PUBLIC_THUMBNAIL = `${INVITE_MEDIA_ROOT}${INVITE_THUMBNAIL}`;
-export const isInviteCode = (code: string) => /^ref_[1-9]\d{0,14}$/.test(code);
+export const isInviteCode = (code: string) => /^ref_[1-9]\d{0,14}$/.test(code) || /^r_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code);
 export function referralCode(telegramId: number): string | null {
   return Number.isSafeInteger(telegramId) && telegramId > 0 && telegramId < 1e15
     ? `ref_${telegramId}`
