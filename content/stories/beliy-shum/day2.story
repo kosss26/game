@@ -212,9 +212,14 @@ polina: Кухня у лестницы. Я видела всех, кто ход�
 IF t_polina < 1 -> p_attic_scared
 polina: Сначала Кира. Около двух, минут на десять
 polina: А потом, где-то в четверть третьего, наверх поднялся Марк. Сказал: «Проверю, ловит ли»
-polina: Через пять минут спустился и пошёл к бане колоть дрова
+polina: В 14:25 спустился и пошёл к бане. Я глянула на часы: пора было снимать бульон колоть дрова
 polina: А мне Дима говорил, что они с Марком кололи дрова с двух
-SET clue_attic_who, evidence += 1
+SET clue_attic_who
+IF attic_alibi_counted -> p_attic_options
+SET attic_alibi_counted, evidence += 1
+-> p_attic_options
+
+:: p_attic_options
 CHOICE:
 - Значит, Дима врёт. Или покрывает его. -> p_dima
 - Это ещё ничего не значит. Он мог правда проверять сеть. -> p_careful [set t_polina += 1]

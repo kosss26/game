@@ -173,10 +173,8 @@ mark: Отличная идея. Я впереди, там лёд у мостк�
 [pause 1m Все в сарае]
 mark: Ну вот. Сети, вёсла, лодка. Мы тут были вчера.
 dima: тут холодно как в склепе
-kira: пол какой-то гулкий 🙂 как будто под ним пусто
-mark: Это старые доски, Кир. Всё, пошли, замёрзнете.
-SYS: «Пол какой-то гулкий». Вы перечитываете это трижды.
-SET heard_hollow
+mark: К лодке не подходите, под ней доска ходит. Я сам глянул.
+polina: Пока мы светили вдоль стен, Марк не отходил от лодки. Под неё так и не заглянули
 -> dima_dm
 
 :: shed_search
@@ -286,12 +284,12 @@ SET dima_confessed
 -> d_alibi
 
 :: d_alibi
-SET dima_alibi_confessed
 dima: и ещё. вчера
 dima: я сказал всем, что мы с Марком кололи дрова с двух. это неправда
 dima: он пришёл к бане в половине третьего. сказал: «если спросят — мы с двух вместе». я сказал «ок». как всегда
-IF clue_attic_who -> d_end
-SET clue_attic_who, evidence += 1
+SET dima_alibi_confessed, clue_dima_alibi
+IF attic_alibi_counted || clue_attic_who -> d_end
+SET attic_alibi_counted, evidence += 1
 -> d_end
 
 :: d_end
