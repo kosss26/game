@@ -5,6 +5,7 @@ import { isLocalDb } from "@/lib/config";
 import type { InvoicePayload } from "./purchases";
 
 type Mode="test"|"live";
+function receiptSno(){const sno=process.env.ROBO_RECEIPT_SNO;return sno&&["default","osn","usn_income","usn_income_outcome","esn","patent"].includes(sno)?sno:null;}
 function hashAlgorithm(){const a=(process.env.ROBO_HASH||"sha256").toLowerCase();return ["md5","sha256","sha512"].includes(a)?a:null;}
 function distinctSecrets(){return !(process.env.ROBO_PASSWORD1&&process.env.ROBO_PASSWORD1===process.env.ROBO_TEST_PASSWORD1)&&!(process.env.ROBO_PASSWORD2&&process.env.ROBO_PASSWORD2===process.env.ROBO_TEST_PASSWORD2)}
 function shop(mode:Mode){return {login:process.env.ROBO_MERCHANT_LOGIN||"",p1:mode==="test"?process.env.ROBO_TEST_PASSWORD1||"":process.env.ROBO_PASSWORD1||"",p2:mode==="test"?process.env.ROBO_TEST_PASSWORD2||"":process.env.ROBO_PASSWORD2||""};}
@@ -14,7 +15,7 @@ export function webPaymentMode():Mode|null {
  if(mode!=="live"&&mode!=="test")return null;
  if(mode==="test"&&process.env.POLNOCH_STAGING!=="true")return null;
  const s=shop(mode);
- if(!s.login||!s.p1||!s.p2||!hashAlgorithm()||!process.env.ROBO_RECEIPT_TAX||!process.env.ROBO_RECEIPT_SNO||!process.env.ROBO_RECEIPT_OBJECT)return null;
+ if(!s.login||!s.p1||!s.p2||!hashAlgorithm()||!process.env.ROBO_RECEIPT_TAX||!receiptSno()||!process.env.ROBO_RECEIPT_OBJECT)return null;
  const price=webBasePrices();return price.skip>0&&price.cap>0?mode:null;
 }
 export function webBasePrices(){const skip=Number(process.env.ROBO_SKIP_KOPECKS||0),cap=Number(process.env.ROBO_PASS_CAP_KOPECKS||0);return {skip:Number.isSafeInteger(skip)&&skip>0&&skip<=10000000?skip:0,cap:Number.isSafeInteger(cap)&&cap>0&&cap<=10000000?cap:0};}
@@ -35,7 +36,8 @@ export function verifyResultSignature(raw:string,id:string,mode:Mode,provided:st
 export function checkoutUrl(id:number,amount:number,mode:Mode,description:string,email:string):string{
  const s=shop(mode),algorithm=hashAlgorithm();if(!algorithm||!s.p1||!s.login)throw Error("Payment unavailable");
  const out=minorToAmount(amount);
- const receipt=encodeURIComponent(JSON.stringify({sno:process.env.ROBO_RECEIPT_SNO,items:[{name:description.slice(0,120),quantity:1,sum:Number(out),payment_method:"full_payment",payment_object:process.env.ROBO_RECEIPT_OBJECT,tax:process.env.ROBO_RECEIPT_TAX}]}));
+ const sno=receiptSno();if(!sno)throw Error("Fiscalization configuration unavailable");
+ const receipt=encodeURIComponent(JSON.stringify({...(sno==="default"?{}:{sno}),items:[{name:description.slice(0,120),quantity:1,sum:Number(out),payment_method:"full_payment",payment_object:process.env.ROBO_RECEIPT_OBJECT,tax:process.env.ROBO_RECEIPT_TAX}]}));
  const signature=paymentSignature(`${s.login}:${out}:${id}:${receipt}:${s.p1}:Shp_mode=${mode}`,algorithm);
  const url=new URL("https://auth.robokassa.ru/Merchant/Index.aspx");
  url.search=new URLSearchParams({MerchantLogin:s.login,OutSum:out,InvId:String(id),Description:description.slice(0,100),Receipt:receipt,SignatureValue:signature,Email:email,Shp_mode:mode,...(mode==="test"?{IsTest:"1"}:{})}).toString();

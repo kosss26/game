@@ -18,3 +18,19 @@ test("callback rejects changed amount, invoice, mode and signature",()=>{
  expect(verifyResultSignature("199.000000","42","live",sign)).toBe(false);
  expect(verifyResultSignature("199.000000","42","test",sign+"0")).toBe(false);
 });
+
+test("merchant default (including NPD) omits sno, retains tax and service and signs exact receipt",()=>{
+ process.env.ROBO_RECEIPT_SNO="default";
+ const u=new URL(checkoutUrl(42,100,"test","Ускорение главы","reader@example.invalid"));
+ const receipt=u.searchParams.get("Receipt")!;
+ const decoded=JSON.parse(decodeURIComponent(receipt));
+ expect(decoded).not.toHaveProperty("sno");
+ expect(decoded.items[0]).toMatchObject({tax:"none",payment_object:"service",payment_method:"full_payment",sum:1});
+ expect(u.searchParams.get("SignatureValue")).toBe(paymentSignature(`fixture:1.00:42:${receipt}:first-fixture:Shp_mode=test`,"sha256"));
+});
+test("missing and unsupported SNO are not silently substituted",()=>{
+ for(const value of ["","npd","bogus"]){
+  process.env.ROBO_RECEIPT_SNO=value;
+  expect(()=>checkoutUrl(42,100,"test","Ускорение","reader@example.invalid")).toThrow("Fiscalization configuration unavailable");
+ }
+});

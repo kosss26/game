@@ -18,10 +18,10 @@ p2=getpass.getpass("Тестовый пароль №2: ")
 pattern=r"[A-Za-z0-9._~!@%+=-]{8,128}"
 if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",merchant) or not re.fullmatch(pattern,p1) or not re.fullmatch(pattern,p2) or p1==p2:raise SystemExit("Use two distinct generated test passwords with safe characters. No changes.")
 algo=input("Алгоритм подписи (sha256/md5/sha512), точно как в кабинете: ").strip().lower()
-sno=input("СНО в настройках отдельного тестового магазина: ").strip()
+sno=input("СНО (default — использовать режим в кабинете, в т.ч. НПД): ").strip()
 tax=input("Налоговая ставка из настроек чека: ").strip()
 obj=input("Предмет расчёта из настроек чека: ").strip()
-if algo not in ("sha256","md5","sha512") or not all(re.fullmatch(r"[a-z0-9_]{1,40}",v) for v in (sno,tax,obj)):raise SystemExit("Invalid receipt/hash values. No changes.")
+if algo not in ("sha256","md5","sha512") or sno not in ("default","osn","usn_income","usn_income_outcome","esn","patent") or not all(re.fullmatch(r"[a-z0-9_]{1,40}",v) for v in (tax,obj)):raise SystemExit("Invalid receipt/hash values. No changes.")
 updates={"ROBO_MERCHANT_LOGIN":merchant,"ROBO_TEST_PASSWORD1":p1,"ROBO_TEST_PASSWORD2":p2,"ROBO_HASH":algo,"ROBO_RECEIPT_SNO":sno,"ROBO_RECEIPT_TAX":tax,"ROBO_RECEIPT_OBJECT":obj,"ROBO_ENABLED":"true"}
 os.umask(0o077)
 fd,path=tempfile.mkstemp(prefix=".stage-env-",dir=state,text=True)
