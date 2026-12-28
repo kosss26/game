@@ -50,3 +50,12 @@ test("game footers link to the documents without repeating the seller line", () 
   }
   expect(readFileSync("src/components/legal/LegalDocPage.tsx", "utf8")).toContain("SELLER_LINE");
 });
+
+test("privacy states that databases and backups are stored in Russia", () => {
+  expect(T.PRIVACY_MD).toContain("## Где хранятся данные");
+  expect(T.PRIVACY_MD).toContain("находящихся на территории Российской Федерации");
+  expect(T.PRIVACY_MD).toContain("хранение резервных копий базы данных");
+  expect(T.PRIVACY_MD).toContain("ч. 5 ст. 18");
+  expect(T.PRIVACY_MD.indexOf("## Где хранятся данные")).toBeLessThan(T.PRIVACY_MD.indexOf("## Сколько хранятся данные"));
+  expect(renderLegalMarkdown(T.PRIVACY_MD)).toContain("<h2>Где хранятся данные</h2>");
+});
