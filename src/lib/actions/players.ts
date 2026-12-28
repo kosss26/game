@@ -319,3 +319,70 @@ export async function setGlobalFreeMode(enabled: boolean): Promise<{ enabled: bo
   revalidatePath("/admin/players");
   return getFreeSetting();
 }
+
+// ============== ОПЛАТА ROBOKASSA: РЕЖИМ И ЦЕНЫ ==============
+
+export async function getRoboModeSetting() {
+  await requireAdmin();
+  const { roboModeAdminState } = await import("@/lib/game/robokassa");
+  return roboModeAdminState();
+}
+
+/** Переключить Robokassa между тестовым и боевым режимом. Действует сразу, без перезапуска. */
+export async function setRoboModeSetting(mode: "test" | "live") {
+  await requireAdmin();
+  const { writeRoboMode, roboModeAdminState } = await import("@/lib/game/robokassa");
+  await writeRoboMode(mode);
+  revalidatePath("/admin");
+  revalidatePath("/admin/players");
+  return roboModeAdminState();
+}
+
+export interface PricingForm {
+  skip: number; pass5: number; pass7: number; archive: number;
+  stories: Record<string, number>;
+  custom: boolean; updatedAt: string | null;
+  defaults: { skip: number; pass5: number; pass7: number; archive: number };
+  storyList: Array<{ slug: string; title: string; chapters: number }>;
+}
+
+async function pricingForm(): Promise<PricingForm> {
+  const { getPricing, PRICE_DEFAULTS, STORY_PRICE_SLUGS } = await import("@/lib/game/pricing");
+  const { configuredRoboMode } = await import("@/lib/game/robokassa");
+  const pricing = await getPricing((await configuredRoboMode()).mode);
+  const supabase = await db();
+  const { data } = await supabase.from("stories").select("id,slug,title").in("slug", [...STORY_PRICE_SLUGS]);
+  const rows = (data || []) as Array<{ id: string; slug: string | null; title: string }>;
+  const ids = rows.map(r => r.id);
+  const days = ids.length ? await supabase.from("days").select("story_id").in("story_id", ids) : { data: [] };
+  const storyList = STORY_PRICE_SLUGS.map(slug => {
+    const row = rows.find(r => r.slug === slug);
+    return { slug, title: row?.title || slug, chapters: row ? ((days.data || []) as Array<{ story_id: string }>).filter(d => d.story_id === row.id).length : 0 };
+  });
+  return { skip: pricing.skip, pass5: pricing.pass5, pass7: pricing.pass7, archive: pricing.archive, stories: pricing.stories, custom: pricing.custom, updatedAt: pricing.updatedAt, defaults: { ...PRICE_DEFAULTS }, storyList };
+}
+
+export async function getPricingSetting(): Promise<PricingForm> {
+  await requireAdmin();
+  return pricingForm();
+}
+
+/** Сохранить цены веб-оплаты (в копейках). Действует сразу для витрины и новых счетов. */
+export async function setPricingSetting(input: { skip: number; pass5: number; pass7: number; archive: number; stories?: Record<string, number | null> }): Promise<PricingForm> {
+  await requireAdmin();
+  const { writePricing } = await import("@/lib/game/pricing");
+  await writePricing(input);
+  revalidatePath("/admin");
+  revalidatePath("/admin/players");
+  return pricingForm();
+}
+
+/** Вернуть цены из переменных окружения сервера. */
+export async function resetPricingSetting(): Promise<PricingForm> {
+  await requireAdmin();
+  const { resetPricing } = await import("@/lib/game/pricing");
+  await resetPricing();
+  revalidatePath("/admin");
+  revalidatePath("/admin/players");
+  return pricingForm();
+}

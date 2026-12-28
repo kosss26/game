@@ -11,8 +11,16 @@ import { invitationLink } from "@/lib/invitation-links";
 import { isGlobalFree } from "@/lib/settings";
 import { computeAccess, canPlay, hasSeasonPass, type DayAccess } from "@/lib/game/access";
 import { createPaymentOrder, isUuid } from "@/lib/game/purchases";
-import { webPaymentMode,webBasePrices,createRobokassaOrder } from "@/lib/game/robokassa";
-import { seasonQuote, type InvoiceProduct } from "@/lib/game/season-price";
+import { webPaymentMode,currentWebBasePrices,createRobokassaOrder } from "@/lib/game/robokassa";
+import { seasonQuote, type InvoiceProduct, type SeasonPricing } from "@/lib/game/season-price";
+import type { WebPricing } from "@/lib/game/pricing";
+
+/** Тариф из настроек студии для рублёвой оплаты; без записи в app_settings — прежний расчёт. */
+function rubLadder(currency:string,pricing:WebPricing|undefined,slug:string|null|undefined):SeasonPricing|undefined{
+  if(currency!=="RUB"||!pricing?.custom)return undefined;
+  const storyPrice=slug?pricing.stories[slug]:undefined;
+  return {pass5:pricing.pass5,pass7:pricing.pass7,...(storyPrice?{storyPrice}:{})};
+}
 import { getArchiveQuote } from "@/lib/game/archive-price";
 import { createStarsInvoiceLink } from "@/lib/telegram/bot";
 import type {
@@ -336,8 +344,8 @@ export async function getStoryView(token: string | null, storyId: string): Promi
   }
   const channel=await sessionChannel(token);
   const currency=channel==="telegram"?"XTR":"RUB";
-  const webMode=channel==="web"?webPaymentMode():null;
-  const webPrices=webBasePrices();
+  const webMode=channel==="web"?await webPaymentMode():null;
+  const webPrices=await currentWebBasePrices();
   const skipPrice=currency==="XTR"?config.prices.skipDay:webPrices.skip;
   const cap=currency==="XTR"?config.prices.seasonPass:webPrices.cap;
   const identity=webMode&&user&&!user.is_guest?await supabase.from("auth_identities").select("subject").eq("provider","email").eq("user_id",user.id).maybeSingle():null;
@@ -351,8 +359,8 @@ export async function getStoryView(token: string | null, storyId: string): Promi
     upcomingDays: ctx.allDays.filter(d => d.status !== "published").length,
     credits: user?.skip_credits ?? 0,
     hasPass: hasSeasonPass(ctx.purchases),
-    prices: { skipDay: skipPrice, seasonPass: seasonQuote(ctx.access,skipPrice,cap,currency).price },
-    seasonQuote: seasonQuote(ctx.access,skipPrice,cap,currency),
+    prices: { skipDay: skipPrice, seasonPass: seasonQuote(ctx.access,skipPrice,cap,currency,rubLadder(currency,webPrices.pricing,(story as {slug?:string|null}).slug)).price },
+    seasonQuote: seasonQuote(ctx.access,skipPrice,cap,currency,rubLadder(currency,webPrices.pricing,(story as {slug?:string|null}).slug)),
     archiveQuote:archive,
     currency,webPaymentAvailable:!!webMode&&!ctx.free,
     paymentsEnabled,
@@ -738,16 +746,16 @@ export async function setChapterNotifications(token: string | null, enabled: boo
 
 export async function createWebInvoice(token:string|null,input:{product:InvoiceProduct;storyId:string;dayNumber?:number;expectedPrice?:number;expectedStories?:string[]}):Promise<{ok:true;url:string}|{ok:false;error:string}>{
  const user=await resolveUser(token);
- if(!user||user.is_guest||await sessionChannel(token)!=="web"||!webPaymentMode())return {ok:false,error:"Веб-оплата недоступна. Войдите в аккаунт через браузер."};
+ if(!user||user.is_guest||await sessionChannel(token)!=="web"||!(await webPaymentMode()))return {ok:false,error:"Веб-оплата недоступна. Войдите в аккаунт через браузер."};
  if(!isUuid(input.storyId)||!["skip_day","season_pass","archive_pass"].includes(input.product))return {ok:false,error:"Некорректный продукт."};
  const client=await db();
- const [identity,story]=await Promise.all([client.from("auth_identities").select("subject").eq("user_id",user.id).eq("provider","email").maybeSingle(),client.from("stories").select("title,status").eq("id",input.storyId).maybeSingle()]);
+ const [identity,story]=await Promise.all([client.from("auth_identities").select("subject").eq("user_id",user.id).eq("provider","email").maybeSingle(),client.from("stories").select("title,status,slug").eq("id",input.storyId).maybeSingle()]);
  if(!identity.data?.subject)return {ok:false,error:"Сначала привяжите почту."};
  if(story.data?.status!=="published")return {ok:false,error:"История недоступна."};
  try{
   const ctx=await loadAccessContext(user,input.storyId);
   if(ctx.free)return {ok:false,error:"Эта история уже открыта."};
-  const base=webBasePrices();
+  const base=await currentWebBasePrices();
   let amount=0;
   if(input.product==="skip_day"&&Number.isInteger(input.dayNumber)&&ctx.access.some(d=>d.dayNumber===input.dayNumber&&d.status==="waiting"&&d.skippable))amount=base.skip;
   if(input.product==="archive_pass"){
@@ -757,7 +765,7 @@ export async function createWebInvoice(token:string|null,input:{product:InvoiceP
    const order=await createRobokassaOrder({userId:user.id,storyId:ids[0],product:"season_pass",dayNumber:null,archiveStoryIds:ids},quote.price,identity.data.subject,"Архив без ожидания: "+quote.stories.map(s=>s.title).join(", "));
    await writeEvent(user.id,"invoice","robo:"+order.id,input.storyId,null,"archive_pass").catch(()=>undefined);return {ok:true,url:order.url};
   }
-  if(input.product==="season_pass")amount=seasonQuote(ctx.access,base.skip,base.cap,"RUB").price;
+  if(input.product==="season_pass")amount=seasonQuote(ctx.access,base.skip,base.cap,"RUB",rubLadder("RUB",base.pricing,(story.data as {slug?:string|null}).slug)).price;
   if(!amount)return {ok:false,error:"Этот доступ уже открыт или не требуется."};
   if(input.expectedPrice!==undefined&&input.expectedPrice!==amount)return {ok:false,error:"Цена изменилась. Обновите страницу."};
   const order=await createRobokassaOrder({userId:user.id,storyId:input.storyId,product:input.product,dayNumber:input.product==="skip_day"?input.dayNumber!:null},amount,identity.data.subject,input.product==="skip_day"?`Глава ${input.dayNumber} — ${story.data.title}`:`История без ожидания — ${story.data.title}`);

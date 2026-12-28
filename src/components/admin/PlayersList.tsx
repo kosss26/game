@@ -10,6 +10,8 @@ import {
 } from "@/lib/actions/players";
 import { StudioHeading } from "./StudioUI";
 import { FreeModeToggle } from "./FreeModeToggle";
+import { RoboModeToggle } from "./RoboModeToggle";
+import { PricingSettings } from "./PricingSettings";
 
 const FILTERS: Array<{ id: PlayerFilter; label: string }> = [
   { id: "all", label: "Все" },
@@ -91,6 +93,8 @@ export function PlayersList() {
       )}
       <div className="mb-4">
         <FreeModeToggle onChange={() => load()} />
+        <div className="mt-3"><RoboModeToggle /></div>
+        <div className="mt-3"><PricingSettings /></div>
       </div>
       {data?.globalFree && (
         <p className="mb-4 text-xs text-tg-text-hint">

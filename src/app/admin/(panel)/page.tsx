@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getStudioCatalog } from "@/lib/actions/admin";
 import { FreeModeToggle } from "@/components/admin/FreeModeToggle";
+import { RoboModeToggle } from "@/components/admin/RoboModeToggle";
+import { PricingSettings } from "@/components/admin/PricingSettings";
 import {
   StudioHeading,
   StudioStat,
@@ -115,6 +117,8 @@ export default async function AdminDashboard() {
             </Link>
           </section>
           <FreeModeToggle />
+          <RoboModeToggle />
+          <PricingSettings />
         </aside>
       </div>
       <section className="studio-workflow">
