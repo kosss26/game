@@ -39,3 +39,14 @@ test("markdown renders to escaped HTML with links", () => {
 test("old /legal link redirects to the documents overview", () => {
   expect(readFileSync("src/app/legal/page.tsx", "utf8")).toContain('permanentRedirect("/docs")');
 });
+
+test("game footers link to the documents without repeating the seller line", () => {
+  const footer = readFileSync("src/components/legal/LegalFooter.tsx", "utf8");
+  const profile = readFileSync("src/components/screens/ProfileScreen.tsx", "utf8");
+  for (const src of [footer, profile]) {
+    expect(src).not.toContain("SELLER_LINE");
+    expect(src).not.toContain("legal-site-seller");
+    for (const href of ["/docs", "/oferta", "/contacts"]) expect(src).toContain(`href="${href}"`);
+  }
+  expect(readFileSync("src/components/legal/LegalDocPage.tsx", "utf8")).toContain("SELLER_LINE");
+});

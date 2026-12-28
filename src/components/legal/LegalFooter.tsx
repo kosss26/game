@@ -1,6 +1,4 @@
-import { SELLER_LINE } from "@/lib/legal/nav";
-
-/** Footer disclosure for Robokassa moderation: seller requisites and links to the legal documents. */
+/** Game footer links to the legal documents. Seller requisites stay on the legal pages themselves. */
 export function LegalFooter({ className = "" }: { className?: string }) {
   return (
     <footer className={`library-legal legal-site-footer ${className}`.trim()}>
@@ -11,7 +9,6 @@ export function LegalFooter({ className = "" }: { className?: string }) {
         <span aria-hidden="true"> · </span>
         <a href="/contacts">Контакты</a>
       </p>
-      <p className="legal-site-seller">{SELLER_LINE}</p>
     </footer>
   );
 }
