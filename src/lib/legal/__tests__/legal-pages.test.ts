@@ -58,4 +58,5 @@ test("privacy states that databases and backups are stored in Russia", () => {
   expect(T.PRIVACY_MD).toContain("ч. 5 ст. 18");
   expect(T.PRIVACY_MD.indexOf("## Где хранятся данные")).toBeLessThan(T.PRIVACY_MD.indexOf("## Сколько хранятся данные"));
   expect(renderLegalMarkdown(T.PRIVACY_MD)).toContain("<h2>Где хранятся данные</h2>");
+  expect(T.PRIVACY_MD).not.toContain("за пределы Российской Федерации");
 });
