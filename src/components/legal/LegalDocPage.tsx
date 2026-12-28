@@ -11,11 +11,12 @@ export function legalTitle(key: LegalKey): string {
 }
 
 /** Server-rendered legal page: the whole text is in the HTML, no JavaScript needed. */
-export function LegalDocPage({ doc }: { doc: LegalKey }) {
-  const blocks = parseLegalMarkdown(TEXTS[doc]);
+export function LegalDocPage({ doc, markdown }: { doc: LegalKey; markdown?: string }) {
+  const source = markdown ?? TEXTS[doc];
+  const blocks = parseLegalMarkdown(source);
   const first = blocks.find((b) => b.kind === "h1");
   const title = first && "text" in first ? first.text : "Документы";
-  const body = renderLegalMarkdown(TEXTS[doc].replace(/^#\s+.*\n/, ""));
+  const body = renderLegalMarkdown(source.replace(/^#\s+.*\n/, ""));
   return (
     <main className="library-shell legal-reader legal-doc">
       <div className="legal-content">
