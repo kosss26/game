@@ -620,3 +620,25 @@ a {
 .library-resume {min-height:110px}
 .play-chat > header {border-top:2px solid color-mix(in srgb,var(--story-glow,#8b69c8) 44%,transparent)}
 .chat-meter-toggle {display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:5px 8px;color:#b9a7d6;font-size:12px}
+
+/* Юридические документы и раскрытия для покупателей */
+.legal-site-footer { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.legal-site-links a, .legal-site-footer a { display: inline-flex; align-items: center; min-height: 32px; }
+.legal-site-seller { color: #8f86a0; font-size: 11px; }
+.archive-footer .legal-site-seller { margin-top: 4px; }
+.legal-doc .legal-navigation a[aria-current="page"] { border-color: #c1a4ed99; background: #9d72de2e; color: #f1e6ff; }
+.legal-body h2 { margin-top: 28px; font: 500 21px/1.3 var(--library-serif); color: #efe7f5; }
+.legal-body h3 { margin-top: 20px; font-size: 15px; font-weight: 600; line-height: 1.4; color: #e6dcec; }
+.legal-body p, .legal-body li { margin-top: 8px; color: #bfb7cb; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.legal-body ul { margin-top: 8px; padding-left: 20px; list-style: disc; }
+.legal-body a, .legal-footer a { color: #ccb1f7; text-decoration: underline; text-underline-offset: 3px; }
+.legal-body strong { color: #e6dcec; font-weight: 600; }
+.legal-footer p + p { margin-top: 6px; }
+.purchase-legal { margin-top: 10px; text-align: left; }
+.purchase-consent, .purchase-docs { color: #a99db7; font-size: 12px; line-height: 1.55; }
+.purchase-docs { margin-top: 6px; }
+.purchase-legal a { color: #ccb1f7; text-decoration: underline; text-underline-offset: 3px; }
+.story-unlock-actions .purchase-legal { flex-basis: 100%; }
+.account-consent { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 1.5; color: #bfb7cb; cursor: pointer; }
+.account-consent input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: #9b71dd; }
+.account-consent a { color: #ccb1f7; text-decoration: underline; text-underline-offset: 3px; }

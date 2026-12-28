@@ -85,7 +85,7 @@ export default async function InvitationPage({ params }: Props) {
         </span>
       </div>
       <footer className="invitation-footer">
-        <a href="/legal">Условия и конфиденциальность</a>
+        <a href="/docs">Документы</a> · <a href="/oferta">Публичная оферта</a> · <a href="/contacts">Контакты</a>
       </footer>
     </main>
   );

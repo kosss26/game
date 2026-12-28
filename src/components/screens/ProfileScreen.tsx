@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SELLER_LINE } from "@/lib/legal/nav";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getProfile, setChapterNotifications, type ProfileStory, type ProfileView } from "@/lib/actions/player";
@@ -138,7 +139,7 @@ export function ProfileScreen() {
             </details>
           </div>
         </section>
-        <footer className="library-legal archive-footer"><Link href="/support">Поддержка</Link><span> · </span><Link href="/legal">Условия и конфиденциальность</Link>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}</footer>
+        <footer className="library-legal archive-footer"><Link href="/support">Поддержка</Link><span> · </span><a href="/docs">Документы</a><span> · </span><a href="/oferta">Публичная оферта</a><span> · </span><a href="/contacts">Контакты</a>{session?.isAdmin && <Link href="/admin" className="library-admin-link">Студия</Link>}<p className="legal-site-seller">{SELLER_LINE}</p></footer>
       </div>
       <LibraryNav active="profile" />
     </main>

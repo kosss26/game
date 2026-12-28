@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LegalFooter } from "@/components/legal/LegalFooter";
 import { useEffect, useRef, useState } from "react";
 import { withTimeout } from "@/lib/utils/with-timeout";
 import { getHome, type CatalogItem, type HomeView } from "@/lib/actions/player";
@@ -99,7 +100,7 @@ export function HomeScreen() {
             </section>}
             {!home?.isGuest && home?.shareLink && <button className="library-home-invite" disabled={invitation.busy} aria-busy={invitation.busy} onClick={() => invitation.invite(home.shareLink)}><Icon name="share" size={16} /> Пригласить друга</button>}
           </>}
-        <footer className="library-legal"><Link href="/legal">Условия и конфиденциальность</Link></footer>
+        <LegalFooter />
       </div>
       <LibraryNav active="stories" />
     </main>

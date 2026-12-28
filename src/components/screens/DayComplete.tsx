@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PurchaseLegalNote } from "@/components/legal/PurchaseLegalNote";
 import { useRouter } from "next/navigation";
 import { useInviteFriend } from "@/lib/telegram/useInviteFriend";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -344,6 +345,7 @@ function NextDay({
             <button type="button" className="btn-secondary w-full" onClick={onWait}>Дождаться бесплатно</button>
           </div>
           {view.paymentsEnabled && !!view.archiveQuote?.price && view.archiveQuote.stories.some(s=>s.id===view.story.id)&&<details className="mt-3 rounded-xl p-3 bg-white/[0.04]"><summary className="text-sm font-medium cursor-pointer">Все истории без ожидания · {formatPrice(view.archiveQuote.price,view.currency)}</summary><p className="mt-2 text-sm text-muted">{view.archiveQuote.stories.map(s=>s.title).join(" · ")}. Разовая покупка. Экономия {formatPrice(view.archiveQuote.separate-view.archiveQuote.price,view.currency)}.</p><button className="btn-secondary mt-2 w-full" disabled={busy} onClick={onArchive}>Открыть архив · {formatPrice(view.archiveQuote.price,view.currency)}</button></details>}
+          {view.paymentsEnabled && view.currency==="RUB" && <PurchaseLegalNote />}
           {view.currency==="RUB"&&<Link className="btn-secondary mt-3 w-full" href="/profile">Настроить напоминания</Link>}
           {view.currency==="XTR"&&!view.isGuest && <button className="btn-secondary mt-3 w-full" disabled={view.notificationsEnabled || busy} onClick={onNotify}>{view.notificationsEnabled ? "Напоминания включены" : "Напомнить мне"}</button>}
         </>
